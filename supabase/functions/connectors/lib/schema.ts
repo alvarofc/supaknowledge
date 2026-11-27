@@ -11,24 +11,16 @@
 // The snapshot is also returned as the cursor (`cursor.snapshot`); index.ts compares it with the previous one
 // after the documents are written and records schema drift flags (lib/schema-drift.ts).
 import { sha256 } from "../../_shared/core/chunk.ts";
-import { parseSchemaSnapshot, renderSchemaDocuments, SCHEMA_NAME_RE, schemaSnapshotSql } from "../../_shared/core/schema.ts";
+import { MAX_SCHEMAS, normaliseProjectRef, parseSchemaSnapshot, renderSchemaDocuments, SCHEMA_NAME_RE, schemaSnapshotSql } from "../../_shared/core/schema.ts";
 import { readJson, readText, request } from "./http.ts";
 import { asObject, AuthError, type Connector, ConfigError, stringList, UpstreamError } from "./types.ts";
 
 export const MANAGEMENT_API = "https://api.supabase.com";
-const REF_RE = /^[a-z]{20}$/;
+export { normaliseProjectRef };
 
 export interface SchemaConfig {
   project_ref: string;
   schemas: string[];
-}
-
-/** A project ref, or a project URL (`https://<ref>.supabase.co`, a dashboard link). */
-export function normaliseProjectRef(v: string): string | null {
-  const s = v.trim();
-  if (REF_RE.test(s)) return s;
-  const m = /^https:\/\/([a-z]{20})\.supabase\.co\/?$/.exec(s) ?? /^https:\/\/supabase\.com\/dashboard\/project\/([a-z]{20})(?:[/?#].*)?$/.exec(s);
-  return m ? m[1]! : null;
 }
 
 export const schema: Connector<SchemaConfig> = {
@@ -42,7 +34,7 @@ export const schema: Connector<SchemaConfig> = {
     const schemas = listed.length ? listed : ["public"];
     const bad = schemas.find((s) => !SCHEMA_NAME_RE.test(s));
     if (bad !== undefined) throw new ConfigError(`config.schemas: "${bad}" is not a plain schema name`);
-    if (schemas.length > 20) throw new ConfigError("config.schemas: at most 20 schemas");
+    if (schemas.length > MAX_SCHEMAS) throw new ConfigError(`config.schemas: at most ${MAX_SCHEMAS} schemas`);
     return { project_ref: ref, schemas: [...new Set(schemas)].sort() };
   },
 

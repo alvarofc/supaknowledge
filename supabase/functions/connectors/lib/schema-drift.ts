@@ -1,6 +1,6 @@
 // Schema drift: after a `schema` source synced, compare its new snapshot with the previous one and open a flag on
 // every data-access concept that still refers to a dropped, renamed or retyped identifier (or to a table whose
-// RLS policies changed). The rules live in packages/core/src/schema.ts; the database dedupes against live drift
+// RLS policies or kind changed, or a function whose return type or security changed). The rules live in packages/core/src/schema.ts; the database dedupes against live drift
 // flags, picks the flag audience and starts a curator run (kf_record_schema_drift()).
 import {
   type DriftConcept,
@@ -63,6 +63,9 @@ export function schemaChanges(previous: Cursor | null | undefined, next: Cursor 
   return diffSchemas(only(a.snapshot, shared), only(b.snapshot, shared));
 }
 
+/** Flags per kf_record_schema_drift() call. */
+export const RECORD_BATCH = 200;
+
 export async function detectSchemaDrift(previous: Cursor | null | undefined, next: Cursor | null | undefined, deps: DriftDeps, log: Logger): Promise<DriftResult> {
   const changes = schemaChanges(previous, next);
   const breaking = changes.filter(isBreakingChange);
@@ -71,8 +74,11 @@ export async function detectSchemaDrift(previous: Cursor | null | undefined, nex
     return { changes, flags: [], opened: 0 };
   }
   log(`schema drift: ${breaking.map(describeChange).join("; ")}`);
+  // every flag, recorded in batches: the caller replaces the stored snapshot once this returns, so a flag left
+  // out here would never be computed again
   const flags = driftFlags(breaking, await deps.concepts());
-  const opened = flags.length ? await deps.record(flags) : 0;
+  let opened = 0;
+  for (let i = 0; i < flags.length; i += RECORD_BATCH) opened += await deps.record(flags.slice(i, i + RECORD_BATCH));
   log(`schema drift: ${flags.length} concept reference(s) affected, ${opened} new flag(s)`);
   return { changes, flags, opened };
 }

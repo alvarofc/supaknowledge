@@ -86,7 +86,7 @@ test("schema: type changes, access changes, table renames and function signature
   const next = snapshot({
     orders: [col("id", "uuid"), col("customer_id", "uuid"), col("amount", "bigint"), col("status", "text")],
     policies: [{ name: "own orders", command: "select", permissive: true, roles: ["authenticated"], using: "(customer_id = auth.uid() and status <> 'void')", check: null }],
-    functions: [{ schema: "public", name: "order_total", arguments: "p_order uuid, p_currency text", returns: "numeric", language: "sql" }],
+    functions: [{ schema: "public", name: "order_total", arguments: "p_order uuid, p_currency text", returns: "numeric", language: "sql", security_definer: false }],
   });
   assert.deepEqual(diffSchemas(snapshot(), next), [
     { kind: "column_type_changed", table: "public.orders", column: "amount", from: "numeric(12,2)", to: "bigint" },
@@ -100,6 +100,34 @@ test("schema: type changes, access changes, table renames and function signature
 
   const rlsOff = snapshot({ rls: false });
   assert.deepEqual(diffSchemas(prev, rlsOff), [{ kind: "access_changed", table: "public.orders", rls: "disabled", policies_added: [], policies_removed: [], policies_changed: [] }]);
+});
+
+test("schema: a table replaced by a view of the same name is a kind change", () => {
+  const prev = snapshot();
+  const view = parseSchemaSnapshot({
+    ...prev,
+    tables: prev.tables.map((t) => (t.name === "customers" ? { ...t, kind: "view", definition: "select id, email from legacy.customers" } : t)),
+  });
+  const changes = diffSchemas(prev, view);
+  assert.deepEqual(changes, [{ kind: "table_kind_changed", table: "public.customers", from: "table", to: "view" }]);
+  const flags = driftFlags(changes, [{ id: "c1", path: "data/customers", kind: "data_access", body: "Insert new rows into public.customers." }]);
+  assert.deepEqual(flags.map((f) => [f.key, f.document]), [["table:public.customers", "table:public.customers"]]);
+  assert.match(flags[0]!.observation, /public\.customers is now a view, no longer a table/);
+});
+
+test("schema: a function whose return type or security changed keeps its signature but is flagged", () => {
+  const fn = (over: Record<string, unknown>) => snapshot({ functions: [{ schema: "public", name: "order_total", arguments: "p_order uuid", returns: "numeric", language: "sql", security_definer: false, comment: null, ...over }] });
+  const definer = diffSchemas(snapshot(), fn({ security_definer: true }));
+  assert.deepEqual(definer, [{ kind: "function_changed", function: "public.order_total(p_order uuid)", schema: "public", name: "order_total", returns: null, security: { from: "invoker", to: "definer" } }]);
+  const retyped = diffSchemas(snapshot(), fn({ returns: "bigint" }));
+  assert.deepEqual(retyped, [{ kind: "function_changed", function: "public.order_total(p_order uuid)", schema: "public", name: "order_total", returns: { from: "numeric", to: "bigint" }, security: null }]);
+  assert.deepEqual(diffSchemas(snapshot(), fn({ comment: "now documented" })), [], "a comment is not drift");
+
+  const concepts = [{ id: "c1", path: "data/totals", kind: "data_access", body: "Call `public.order_total(order_id)`; it only sees the caller's orders." }];
+  const f = driftFlags(definer, concepts);
+  assert.deepEqual(f.map((x) => [x.key, x.document]), [["function:public.order_total(p_order uuid)", "schema:public"]]);
+  assert.match(f[0]!.observation, /now runs as security definer instead of invoker/);
+  assert.match(driftFlags(retyped, concepts)[0]!.observation, /returns bigint instead of numeric/);
 });
 
 test("schema: mentionsIdentifier matches whole identifiers only", () => {
@@ -138,19 +166,41 @@ test("schema: drift flags target data-access concepts that mention the changed i
   assert.deepEqual(tf.map((x) => [x.concept_path, x.key, x.document]), [["data/customers", "table:public.customers", "schema:public"]]);
 });
 
-test("schema: one flag per concept and identifier, capped", () => {
+test("schema: one flag per concept and identifier, every one unless capped", () => {
   const next = snapshot({ orders: [col("id", "uuid"), col("customer_id", "uuid"), col("status", "bigint")] });
   const concepts = Array.from({ length: 5 }, (_, i) => ({ id: `c${i}`, path: `data/o${i}`, body: "orders: amount, status" }));
   const all = driftFlags(diffSchemas(snapshot(), next), concepts);
   assert.equal(all.length, 10); // amount dropped + status retyped, for 5 concepts
   assert.equal(new Set(all.map((f) => `${f.concept_id}|${f.key}`)).size, 10);
   assert.equal(driftFlags(diffSchemas(snapshot(), next), concepts, 3).length, 3);
+  const many = Array.from({ length: 150 }, (_, i) => ({ id: `c${i}`, path: `data/o${String(i).padStart(3, "0")}`, body: "orders: amount, status" }));
+  assert.equal(driftFlags(diffSchemas(snapshot(), next), many).length, 300, "no default cap: flags past one would never be recorded");
 });
 
 test("schema: parse rejects malformed snapshots", () => {
   assert.throws(() => parseSchemaSnapshot([]), /must be an object/);
-  assert.throws(() => parseSchemaSnapshot({ tables: [{ name: "x" }] }), /schema must be a non-empty string/);
+  assert.throws(() => parseSchemaSnapshot({ tables: [{ name: "x" }], functions: [] }), /schema must be a non-empty string/);
   assert.deepEqual(parseSchemaSnapshot('{"tables":[],"functions":[]}'), { tables: [], functions: [] });
+});
+
+test("schema: a partial snapshot is rejected, never read as an empty or weaker schema", () => {
+  // each of these, read leniently, would delete stored documents or flag drift that did not happen
+  const good = JSON.parse(JSON.stringify(snapshot())) as { tables: Record<string, unknown>[]; functions: Record<string, unknown>[] };
+  const orders = () => good.tables.findIndex((t) => t.name === "orders");
+  const cases: [string, (s: typeof good) => unknown, RegExp][] = [
+    ["no tables", (s) => ({ functions: s.functions }), /tables must be an array/],
+    ["no functions", (s) => ({ tables: s.tables }), /functions must be an array/],
+    ["tables is not a list", (s) => ({ ...s, tables: {} }), /tables must be an array/],
+    ["no columns", (s) => ({ ...s, tables: s.tables.map((t, i) => (i === orders() ? { ...t, columns: undefined } : t)) }), /columns must be an array/],
+    ["no policies", (s) => ({ ...s, tables: s.tables.map((t, i) => (i === orders() ? { ...t, policies: null } : t)) }), /policies must be an array/],
+    ["no RLS state", (s) => ({ ...s, tables: s.tables.map((t, i) => (i === orders() ? { ...t, rls_enabled: undefined } : t)) }), /rls_enabled must be a boolean/],
+    ["unknown kind", (s) => ({ ...s, tables: s.tables.map((t, i) => (i === orders() ? { ...t, kind: "index" } : t)) }), /kind must be one of/],
+    ["no security", (s) => ({ ...s, functions: s.functions.map((f) => ({ ...f, security_definer: undefined })) }), /security_definer must be a boolean/],
+  ];
+  for (const [what, make, err] of cases) assert.throws(() => parseSchemaSnapshot(make(good)), err, what);
+  // a procedure has no result type: pg_get_function_result() is null
+  const proc = parseSchemaSnapshot({ ...good, functions: [{ ...good.functions[0], returns: null }] });
+  assert.equal(proc.functions[0]!.returns, "");
 });
 
 test("schema: triage only follows the schema document of system-opened drift flags", async () => {

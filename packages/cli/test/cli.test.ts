@@ -142,6 +142,23 @@ describe("commands with a mocked backend", () => {
     assert.equal(missing.code, 2);
     const wrong = await h.run("sources", "add", "web", "--name", "x", "--project-ref", "abcdefghijklmnopqrst");
     assert.equal(wrong.code, 2);
+
+    // checked before anything is stored, the same way the connector checks at sync time
+    const inserts = () => h.calls.filter((c) => c.method === "POST" && c.url.includes("/rest/v1/sources")).length;
+    const before = inserts();
+    for (const args of [
+      ["--project-ref", "my-project"],
+      ["--project-ref", "https://evil.example/abcdefghijklmnopqrst"],
+      ["--project-ref", "abcdefghijklmnopqrst", "--schemas", "public,bad-name"],
+      ["--config", '{"project_ref":"abcdefghijklmnopqrst","schemas":"public"}'],
+    ]) {
+      const r2 = await h.run("sources", "add", "schema", "--name", "x", ...args);
+      assert.equal(r2.code, 2, args.join(" "));
+    }
+    assert.equal(inserts(), before);
+    const url = await h.run("sources", "add", "schema", "--name", "app-db", "--project-ref", "https://abcdefghijklmnopqrst.supabase.co/");
+    assert.equal(url.code, 0, url.stderr);
+    assert.equal(h.calls.filter((c) => c.method === "POST" && c.url.includes("/rest/v1/sources")).at(-1)!.body.config.project_ref, "abcdefghijklmnopqrst");
   });
 
   it("sources secret reads the token from stdin", async () => {

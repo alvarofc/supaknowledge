@@ -199,6 +199,8 @@ kf sources sync app-db
   document.
 - Every sync reads the whole schema, and only documents whose markdown changed count against the per-run cap. The
   snapshot is kept in `sources.cursor.snapshot` to compare with the next sync.
+- A response missing any list or flag the snapshot needs (tables, columns, policies, RLS state, functions) fails
+  the run instead of reading as empty, so it never deletes documents or flags drift.
 
 #### Schema drift
 
@@ -209,8 +211,10 @@ After a sync, the new snapshot is compared with the previous one (`packages/core
 | Column dropped or retyped | the table (`orders` or `public.orders`) and the column |
 | Column probably renamed: the table lost one column and gained exactly one of the same type | the table and the old column; the flag says "probably renamed to `<new>`" |
 | Table or view dropped; probably renamed when exactly one new table in the schema has the same columns | the table |
+| Table replaced by a view, materialized view or foreign table of the same name, or the other way round | the table |
 | RLS enabled or disabled, a policy added, removed or changed | the table |
 | Function dropped, or its arguments changed | the function |
+| Function return type changed, or it switched between security definer and invoker | the function |
 
 Additions alone flag nothing. Identifiers match as whole words, case-insensitively, with double quotes ignored.
 Only stable and draft `data_access` concepts are checked.
