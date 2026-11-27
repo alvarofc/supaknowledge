@@ -36,7 +36,8 @@ keeps at least one owner: the last owner cannot leave or be demoted (promote som
 
 Nobody is added to a workspace without consent. API roles cannot insert into `workspace_members` at all; people
 join only by accepting an invitation (and the creator becomes owner through `create_workspace()`; agents are
-added by the `agents` function). Owners and admins can still change members' roles and remove them, except
+added by the `agents` function; anonymous visitors of a public demo join its workspace as `member` through
+`join_demo()`, see [Demo visitors](#demo-visitors)). Owners and admins can still change members' roles and remove them, except
 headless agents: an agent's workspace membership is refused for direct deletion (it would leave the agent active
 but unable to rejoin), so revoke or delete the agent instead (Studio → Agents, `kf agents revoke|delete`).
 
@@ -201,17 +202,21 @@ administer on your behalf. Use Studio or `kf` (signed in as yourself) for that.
 A [public demo](deploy.md#host-a-public-demo) lets people try one space without an account. A workspace owner lists
 the space with `kf_demo_enable()` (`kf demo enable`); Studio's **Try the demo** signs the visitor in anonymously
 (Supabase Auth, JWT claim `is_anonymous`) and calls `join_demo()`, which makes them a workspace `member` and a space
-`reader` and records them in `private.demo_visitors`.
+`reader` and records them in `private.demo_visitors` and `private.demo_accounts`.
 
 - `private.is_oauth_client()` is also true for demo visitors (an anonymous session, or a user who joined through
-  `join_demo()` and later converted the account), so every rule above for OAuth clients applies to them. On top of
+  `join_demo()` and later converted the account, also after a reset), so every rule above for OAuth clients applies
+  to them. On top of
   that they cannot send traces.
 - Flags from visitors are limited per visitor per hour and per demo space per day (`PT429` beyond that), and their
   text is length-limited.
 - `kf_demo_enable()` refuses a workspace that has another space every member can read (visitors are workspace
-  members), and turns auto-apply off in the space.
+  members), and turns auto-apply off in the space. While the demo is on, a trigger keeps it that way: a space of
+  that workspace cannot be created with, or switched to, visibility `workspace`.
 - `kf_demo_reset()` (`kf demo reset`, and the nightly cron `kf-demo-reset`) deletes visitor flags, traces and usage,
-  unapplied proposals created since the demo was enabled, visitor memberships and the anonymous users.
+  unapplied proposals created since the demo was enabled, visitor memberships and the anonymous users. A visitor
+  who converted the account keeps it, without the memberships. The reset writes one `demo.reset` audit row with
+  the counts and removes the per-visitor membership rows.
 - The Edge Functions refuse anonymous sessions with HTTP 403 unless `KF_DEMO=true` is set on them.
 
 ## Agent keys

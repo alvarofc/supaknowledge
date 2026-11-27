@@ -3,7 +3,7 @@
 -- what they left behind.
 begin;
 \ir _fixture.psql
-select plan(45);
+select plan(57);
 
 -- an anonymous Auth user, and the claims PostgREST passes for its session
 create function tests.mkanon(p text) returns uuid language plpgsql as $$
@@ -28,6 +28,8 @@ select tests.as_postgres();
 select tests.mkanon('visitor');
 select tests.mkanon('visitor2');
 select tests.mkanon('stranger');
+select tests.mkanon('visitor3');
+select tests.mkanon('visitor4');
 -- fixture proposals predate the demo
 update public.proposals set created_at = now() - interval '1 day';
 
@@ -75,6 +77,9 @@ select ok(not exists (select 1 from public.flags where created_by <> tests.id('v
 
 -- ---- flagging, with limits ---------------------------------------------------------------------------------
 select isnt(public.flag_knowledge(tests.id('s1'), 'incorrect', 'first visitor flag'), null, 'the visitor can flag');
+select ok(exists (select 1 from pg_locks l where l.locktype = 'advisory' and l.pid = pg_backend_pid() and l.objsubid = 1
+                     and ((l.classid::bigint << 32) | l.objid::bigint) = hashtextextended('supaknowledge.demo_flag', 0)),
+  'a demo flag takes the demo flag lock, so concurrent flags cannot all pass the limits');
 select throws_ok($$select public.flag_knowledge(tests.id('s1'), 'incorrect', repeat('x', 2001))$$, '22001', null,
   'a flag observation longer than 2000 characters is refused');
 select isnt(public.flag_knowledge(tests.id('s1'), 'missing', 'second visitor flag'), null, 'second flag');
@@ -109,21 +114,58 @@ select tests.as_user('visitor');
 select ok(private.is_oauth_client(), 'a converted visitor is still a restricted principal');
 select throws_ok($$select public.create_workspace('visitor-ws2', 'Mine')$$, '42501', null, 'a converted visitor cannot create a workspace');
 
+-- ---- the demo workspace stays free of spaces every member (every visitor) can read ------------------------
+select tests.as_user('owner_a');
+select throws_ok($$select public.create_space(tests.id('ws_a'), 'open-later', 'Open later')$$, '42501', null,
+  'a new space visible to every member cannot be created in the demo workspace');
+select lives_ok($$select public.create_space(tests.id('ws_a'), 'private-later', 'Private later', null, 'private')$$,
+  'a private space can be created in the demo workspace');
+select throws_ok($$update public.spaces set visibility = 'workspace' where id = tests.id('s_open')$$, '42501', null,
+  'a private space of the demo workspace cannot be opened to every member');
+select tests.as_anon('visitor');
+select ok(not exists (select 1 from public.spaces where workspace_id = tests.id('ws_a') and id <> tests.id('s1')),
+  'the visitor still sees no other space of the workspace');
+
 -- ordinary members are not affected
 select tests.as_user('s_reader');
 select ok(not private.is_oauth_client(), 'a normal reader is not a restricted principal');
 
 -- ---- reset -------------------------------------------------------------------------------------------------
+-- a visitor whose anonymous user is deleted before the reset (their flag keeps created_by null)
 select tests.as_postgres();
+update private.demo_spaces set flags_per_day = 10 where space_id = tests.id('s1');
+select tests.as_anon('visitor3');
+select public.join_demo();
+select isnt(public.flag_knowledge(tests.id('s1'), 'missing', 'visitor3 flag'), null, 'a third visitor flags');
+select tests.as_postgres();
+delete from auth.users where id = tests.id('visitor3');
+-- a visitor who converts the anonymous account (is_anonymous false) before the reset
+select tests.as_anon('visitor4');
+select public.join_demo();
+select tests.as_postgres();
+update auth.users set is_anonymous = false where id = tests.id('visitor4');
+-- a member's flag from after the demo was enabled, whose account was deleted since
+insert into public.flags (space_id, created_by, kind, observation) values (tests.id('s1'), null, 'missing', 'flag of a deleted member');
 insert into public.proposals (space_id, author, created_by, title) values (tests.id('s1'), 'curator/test', null, 'From a visitor flag');
 select tests.as_user('owner_a');
 select is((public.kf_demo_reset(tests.id('s1'))) ->> 'users_deleted', '2', 'the reset deletes both anonymous visitors');
 select tests.as_postgres();
 select is((select count(*)::int from public.flags where space_id = tests.id('s1') and observation like '%visitor%'), 0, 'visitor flags are gone');
 select ok(exists (select 1 from public.flags where id = tests.id('flag_pub')), 'flags of real members stay');
+select ok(not exists (select 1 from public.flags where observation = 'visitor3 flag'), 'the flag of an already deleted visitor is gone');
+select ok(exists (select 1 from public.flags where observation = 'flag of a deleted member'),
+  'a flag without a creator that no visitor made stays');
+select is((select data ->> 'visitors' from public.audit_log where space_id = tests.id('s1') and action = 'demo.reset'), '3',
+  'the reset records how many visitors it removed');
+select ok(exists (select 1 from auth.users where id = tests.id('visitor4')), 'a converted visitor keeps the account');
+select tests.as_user('visitor4');
+select ok(private.is_oauth_client(), 'a converted visitor is still a restricted principal after the reset');
+select throws_ok($$select public.create_workspace('visitor4-ws', 'Mine')$$, '42501', null,
+  'a converted visitor still cannot create a workspace after the reset');
+select tests.as_postgres();
 select is((select count(*)::int from public.proposals where space_id = tests.id('s1')), 2,
   'only the proposal drafted during the demo is removed; earlier proposals stay');
-select ok(not exists (select 1 from public.workspace_members where user_id in (tests.id('visitor'), tests.id('visitor2')))
+select ok(not exists (select 1 from public.workspace_members where user_id in (tests.id('visitor'), tests.id('visitor2'), tests.id('visitor4')))
           and not exists (select 1 from private.demo_visitors), 'visitor memberships are gone');
 select ok(exists (select 1 from cron.job where jobname = 'kf-demo-reset' and command like '%util.demo_reset_all()%'),
   'the nightly reset is scheduled');

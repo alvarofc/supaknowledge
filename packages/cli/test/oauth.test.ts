@@ -16,6 +16,7 @@ import {
   supabaseAccessToken,
   type OAuthSetup,
 } from "../src/deploy/oauth.ts";
+import { browserCommand } from "../src/commands/deploy.ts";
 import { harness, json, type Call } from "./helpers.ts";
 
 const BROKER = "https://broker.example.com/functions/v1/oauth-broker";
@@ -222,10 +223,62 @@ describe("kf deploy --login", () => {
     h.env = env;
     savedToken(h);
     h.routes.push((c) => (c.url === "https://api.supabase.com/v1/organizations" ? json([{ slug: "acme", name: "Acme" }, { slug: "beta", name: "Beta" }]) : undefined));
-    const r = await h.run("deploy", "--login", "--dir", h.dir);
+    const r = await h.run("deploy", "--login", "--create-project", "kb", "--dir", h.dir);
     assert.equal(r.code, 2);
     assert.match(r.stderr, /pass --org <slug>[\s\S]*acme, beta/);
     assert.equal(h.calls[0]!.headers.authorization, `Bearer ${OAUTH_TOKEN}`, "the saved OAuth token is used");
+  });
+
+  it("opens the whole authorize URL on every platform (no shell parses it)", () => {
+    const url = "https://api.supabase.com/v1/oauth/authorize?client_id=c&response_type=code&state=s&code_challenge=x";
+    assert.deepEqual(browserCommand("win32", url), ["rundll32", ["url.dll,FileProtocolHandler", url]]);
+    assert.deepEqual(browserCommand("darwin", url), ["open", [url]]);
+    assert.deepEqual(browserCommand("linux", url), ["xdg-open", [url]]);
+  });
+
+  it("without a terminal, --project-ref or --create-project it fails before the browser sign-in", async () => {
+    const h = harness();
+    h.env = env;
+    repo(h);
+    let opened = 0;
+    h.io = { openBrowser: async () => void opened++ };
+    const r = await h.run("deploy", "--login", "--dir", h.dir);
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /needs a terminal to pick a project/);
+    assert.equal(opened, 0);
+    assert.equal(h.calls.length, 0);
+  });
+
+  it("--dry-run does not create a project from the picker", async () => {
+    const h = harness();
+    h.env = env;
+    h.stdinIsTTY = true;
+    h.prompts = ["n", "kb"];
+    savedToken(h);
+    h.routes.push((c) => {
+      if (c.url === "https://api.supabase.com/v1/organizations") return json([{ slug: "acme", name: "Acme" }]);
+      if (c.url === "https://api.supabase.com/v1/projects" && c.method === "GET") return json([{ ref: REF, name: "existing", organization_slug: "acme" }]);
+      return undefined;
+    });
+    const r = await h.run("deploy", "--login", "--dry-run", "--dir", h.dir);
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /--dry-run cannot create a project/);
+    assert.ok(!h.calls.some((c) => c.method === "POST"), "no project is created");
+  });
+
+  it("prints the password before creating the project, and says what to check when the answer is lost", async () => {
+    const h = harness();
+    h.env = env;
+    h.io = { randomHex: (n: number) => "e".repeat(n * 2) };
+    savedToken(h);
+    h.routes.push((c) => {
+      if (c.url === "https://api.supabase.com/v1/organizations") return json([{ slug: "acme", name: "Acme" }]);
+      if (c.url === "https://api.supabase.com/v1/projects" && c.method === "POST") throw new Error("socket hang up");
+      return undefined;
+    });
+    const r = await h.run("deploy", "--login", "--create-project", "kb", "--dir", h.dir);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /Database password[\s\S]*e{32}[\s\S]*could not confirm that project kb was created[\s\S]*dashboard/);
   });
 
   it("--create-project creates the project, waits until it is healthy, prints the password once, then deploys to it", async () => {
