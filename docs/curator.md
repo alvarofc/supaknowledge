@@ -68,8 +68,9 @@ are listed for it, so it does not repeat them). Each lesson becomes a
 **synthetic flag** linked to the trace, carrying the trace's audience. Traces are then marked curated.
 
 **2. Triage.** Open flags attached to a concept are grouped per concept (`incorrect` / `outdated` raise the
-priority). A schema drift flag also brings the schema document it cites (`evidence.schema_drift.document_id`;
-only flags the database opened, which have no author, count). Changed documents cited by a concept (through its OKF `sources`) go to that concept. The remaining
+priority). A schema drift flag also brings the schema document it cites (`evidence.schema_drift.document_id`).
+Only flags the database opened count: no author, and the cited document must belong to the `schema` source named in
+`evidence.schema_drift.source_id`. Changed documents cited by a concept (through its OKF `sources`) go to that concept. The remaining
 "loose" signals (flags without a concept, other changed documents) go to the model, together with candidate
 concepts found by search, which groups them into clusters, points each at concepts and writes a topic and a
 research query; signals it marks as noise are dismissed with a reason. The model works in **one pass per

@@ -453,16 +453,39 @@ async function triagePass(ctx: TaskContext, audience: Audience, signals: Signal[
  * page at a time; later pages, and passes that do not fit this task, continue in further triage tasks of the run.
  */
 /**
- * The schema document a schema drift flag cites (`evidence.schema_drift.document_id`). Only flags the system
- * opened count: kf_record_schema_drift() writes them with no author and no trace, while every flag a person
- * or agent raises has an author, so a caller cannot pull an arbitrary document into a draft this way.
+ * The schema document a schema drift flag cites (`evidence.schema_drift.document_id`) and the schema source it
+ * came from (`evidence.schema_drift.source_id`). Only flags the system opened qualify: kf_record_schema_drift()
+ * writes them with no author and no trace, and always records the source. That is not enough on its own (a flag
+ * whose author was deleted also has no author), so triage keeps the document only when it belongs to that source
+ * and the source is a schema source (see schemaDriftDocuments).
  */
-export function schemaDriftDocument(f: Flag): string | null {
+export function schemaDriftDocument(f: Flag): { documentId: string; sourceId: string } | null {
   if (f.created_by !== null || f.trace_id !== null || f.synthetic) return null;
   const drift = f.evidence?.schema_drift;
   if (!drift || typeof drift !== "object" || Array.isArray(drift)) return null;
-  const id = (drift as Record<string, unknown>).document_id;
-  return typeof id === "string" && id.length > 0 && id.length <= 100 ? id : null;
+  const { document_id: documentId, source_id: sourceId } = drift as Record<string, unknown>;
+  const ok = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 100;
+  return ok(documentId) && ok(sourceId) ? { documentId, sourceId } : null;
+}
+
+/**
+ * The schema documents drift flags may bring into a draft, by flag id: the cited document must exist in the
+ * space, belong to the source the flag names, and that source must be a `schema` source.
+ */
+export async function schemaDriftDocuments(store: Pick<CuratorStore, "getDocuments">, spaceId: string, flags: Flag[]): Promise<Map<string, string>> {
+  const cited = new Map<string, { documentId: string; sourceId: string }>();
+  for (const f of flags) {
+    const d = schemaDriftDocument(f);
+    if (d) cited.set(f.id, d);
+  }
+  const out = new Map<string, string>();
+  if (!cited.size) return out;
+  const docs = new Map((await store.getDocuments([...new Set([...cited.values()].map((d) => d.documentId))])).map((d) => [d.id, d]));
+  for (const [flagId, c] of cited) {
+    const d = docs.get(c.documentId);
+    if (d && d.space_id === spaceId && d.source_id === c.sourceId && d.source_kind === "schema") out.set(flagId, d.id);
+  }
+  return out;
 }
 
 async function triage(ctx: TaskContext, task: CuratorTask): Promise<Record<string, unknown>> {
@@ -503,6 +526,7 @@ async function triage(ctx: TaskContext, task: CuratorTask): Promise<Record<strin
 
   // deterministic grouping first: flags already attached to a concept
   const driftDocs = new Set<string>();
+  const driftDocOf = await schemaDriftDocuments(store, spaceId, flags.filter((f) => f.concept_id && f.concept_path));
   for (const f of flags) {
     if (f.concept_id && f.concept_path) {
       const c = clusterFor(normalizeConceptPath(f.concept_path));
@@ -510,7 +534,7 @@ async function triage(ctx: TaskContext, task: CuratorTask): Promise<Record<strin
       if (f.kind === "incorrect" || f.kind === "outdated") c.priority = "high";
       // a schema drift flag (opened by the database for a schema source, never by a user) brings the schema
       // document it is about, so the draft can cite it
-      const driftDoc = schemaDriftDocument(f);
+      const driftDoc = driftDocOf.get(f.id);
       if (driftDoc && !c.document_ids.includes(driftDoc)) c.document_ids.push(driftDoc);
       if (driftDoc) driftDocs.add(driftDoc);
     } else {

@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { importBundle, lintConcept, parsePgError } from "@supaknowledge/core";
 import { renderTable, writeResults } from "../src/harness.ts";
-import { curatorLine } from "../src/cli.ts";
+import { curatorLine, parseArgs } from "../src/cli.ts";
 import { evalBundle, OFFLINE_NOTE, runOfflineEval } from "../src/offline.ts";
-import { mentionsAmount, SUBSCRIPTIONS_PATH, TASKS } from "../src/tasks.ts";
+import { mentionsAmount, mentionsCount, SUBSCRIPTIONS_PATH, TASKS } from "../src/tasks.ts";
 import { ACTIVE_SUBSCRIPTIONS, executeSql, listTables, resultRows } from "../src/worlds.ts";
 
 test("the eval bundle (revenue-report + the eval's concepts) is valid OKF", () => {
@@ -93,4 +93,24 @@ test("without review, the skill change stays pending and the report still fails"
   assert.equal(report.after.success, false);
   assert.equal(results.summary.after.succeeded, 3);
   assert.ok(results.curator.proposals.some((p) => p.status === "pending" && p.paths.includes("skills/revenue-report")));
+});
+
+test("the subscription count must be stated exactly, not rounded or inside a larger number", () => {
+  assert.equal(mentionsCount("There are 1284 active subscriptions.", 1284), true);
+  assert.equal(mentionsCount("Total: 1,284 (Platform 812, Insights 472)", 1284), true);
+  assert.equal(mentionsCount("About 1K active subscriptions", 1284), false);
+  assert.equal(mentionsCount("12840 rows", 1284), false);
+  assert.equal(mentionsCount("1284.5", 1284), false);
+  const task = TASKS.find((t) => t.id === "active-subscriptions")!;
+  assert.equal(task.check("1k subscriptions"), false);
+});
+
+test("eval options: both --name value and --name=value, unknown options rejected", () => {
+  const a = parseArgs(["--offline", "--out=x.json", "--agent", "scripted"]);
+  assert.deepEqual([...a.flags], ["--offline"]);
+  assert.deepEqual([...a.values], [["--out", "x.json"], ["--agent", "scripted"]]);
+  assert.equal(parseArgs(["--agent=model"]).values.get("--agent"), "model");
+  assert.throws(() => parseArgs(["--outt", "x"]), /unknown option --outt/);
+  assert.throws(() => parseArgs(["--out"]), /--out needs a value/);
+  assert.throws(() => parseArgs(["--out", "--offline"]), /--out needs a value/);
 });

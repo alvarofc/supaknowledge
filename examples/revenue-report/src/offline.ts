@@ -378,7 +378,7 @@ async function driftStory(): Promise<OfflineResult["drift"]> {
     store.flags.push({
       id: store.id("flag"), space_id: SPACE, created_by: null, trace_id: null, kind: f.kind, concept_id: f.concept_id, concept_path: f.concept_path,
       query: null, observation: f.observation, suggested_fix: f.suggested_fix, audience: concept.audience, status: "open", synthetic: false,
-      evidence: { schema_drift: { key: f.key, document: f.document, document_id: f.document === doc.externalId ? docId : null, change: f.change } },
+      evidence: { schema_drift: { key: f.key, source_id: "source-app-db", document: f.document, document_id: f.document === doc.externalId ? docId : null, change: f.change } },
       created_at: new Date().toISOString(),
     });
     say.actor("schema source", `flags ${c.bold(f.concept_path)}: ${f.observation}`);

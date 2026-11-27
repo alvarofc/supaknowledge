@@ -6,5 +6,5 @@ export { supaknowledgeTools, traceFromContext, SUPAKNOWLEDGE_TRACE_KEY } from ".
 export type { SupaknowledgeTool, SupaknowledgeTools, SupaknowledgeToolsOptions } from "./tools.ts";
 export { supaknowledgeInstructions, createSupaknowledgeInstructions, withSupaknowledge } from "./agent.ts";
 export type { WithSupaknowledgeOptions } from "./agent.ts";
-export { traceRun, generateWithTrace, recordInput, recordStep } from "./trace.ts";
-export type { TracedRun, TraceRunOptions, GenerateWithTraceOptions, GenerateCapable, StepLike, ResultLike } from "./trace.ts";
+export { traceRun, generateWithTrace, recordInput, recordStep, stepToolCalls } from "./trace.ts";
+export type { TracedRun, TraceRunOptions, GenerateWithTraceOptions, GenerateCapable, StepLike, StepToolCall, ResultLike } from "./trace.ts";

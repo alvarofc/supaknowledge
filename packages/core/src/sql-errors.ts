@@ -144,8 +144,6 @@ export interface PgIdentifiers {
   operator?: string;
   type?: string;
   role?: string;
-  /** the rejected enum value (a label the agent wrote, not row data) */
-  value?: string;
   /** what Postgres suggested in its hint ("Perhaps you meant to reference the column ...") */
   suggestion?: string;
 }
@@ -182,7 +180,8 @@ const PATTERNS: [RegExp, PgCondition, (m: RegExpExecArray) => PgIdentifiers][] =
   [new RegExp(String.raw`permission denied for schema ${ID}`, "i"), "insufficient_privilege", (m) => ({ schema: unquote(m[1]!) })],
   [new RegExp(String.raw`permission denied for function ${ID}`, "i"), "insufficient_privilege", (m) => ({ function: unquote(m[1]!) })],
   [/permission denied/i, "insufficient_privilege", () => ({})],
-  [/invalid input value for enum ([^:]+): "([^"]*)"/i, "invalid_enum_value", (m) => ({ type: unquote(m[1]!.trim()), value: m[2] })],
+  // the rejected value is a SQL literal, so only the enum type is kept (the message is redacted too)
+  [/invalid input value for enum ([^:\n]+):/i, "invalid_enum_value", (m) => ({ type: unquote(m[1]!.trim()) })],
   [/syntax error at or near "[^"]*"|syntax error at end of input/i, "syntax_error", () => ({})],
 ];
 
@@ -229,12 +228,32 @@ function collect(v: unknown, out: Collected, depth = 0): void {
   for (const k of ["message", "error", "text", "content", "value", "cause", "result"]) if (k in o) collect(o[k], out, depth + 1);
 }
 
-/** Remove values from error text: unique-violation keys, failing rows, invalid input values. */
+/** A double-quoted value in an error message (Postgres doubles a `"` inside it). */
+const QUOTED = String.raw`"(?:[^"\n]|"")*"`;
+
+/** A syntax error token is kept when it is a word or punctuation; a literal (string, number) becomes "?". */
+function redactToken(token: string): string {
+  const t = token.slice(1, -1);
+  return /^[A-Za-z_\u0080-\uffff][\w$\u0080-\uffff]*$/.test(t) || /^[^\w'"$\s]{1,3}$/.test(t) ? token : '"?"';
+}
+
+/**
+ * Remove values from error text: unique-violation and partition keys, failing rows, rejected input values
+ * (enum labels, invalid input syntax, malformed literals, out-of-range values, JSON tokens) and literal tokens in
+ * syntax errors. Identifiers (`column "x"`, `relation "y"`) stay.
+ */
 export function redactErrorText(s: string): string {
   return s
     .replace(/(Key \(([^)]*)\))=\((?:[^()]|\([^()]*\))*\)/g, "$1=(?)")
-    .replace(/(Failing row contains )\((?:[^()]|\([^()]*\))*\)/g, "$1(?)")
-    .replace(/(invalid input syntax for (?:type )?[\w ]+: )"[^"]*"/gi, '$1"?"')
+    .replace(/((?:Failing row|Partition key of the failing row) contains )\((?:[^()]|\([^()]*\))*\)(?: = \((?:[^()]|\([^()]*\))*\))?/g, "$1(?)")
+    .replace(new RegExp(String.raw`(invalid input (?:syntax for (?:type )?[\w ]+|value for enum [^:\n]+): )${QUOTED}`, "gi"), '$1"?"')
+    .replace(new RegExp(String.raw`((?:malformed \w+ literal|date/time field value out of range|invalid value for [^:\n]+): )${QUOTED}`, "gi"), '$1"?"')
+    // these tokens are not escaped (`Token ""abc" is invalid.`), so the value runs to the last quote before the verb
+    .replace(/(\b(?:value|Token)\s+)"[^\n]*"(?=\s+(?:is out of range|is invalid))/gi, '$1"?"')
+    // syntax errors, unterminated strings, trailing junk after a number: the token runs to the end of the line
+    .replace(new RegExp(String.raw`(\bat or near )("[^\n]*"(?=[ \t.]*$)|${QUOTED})`, "gim"), (_m, pre: string, tok: string) => pre + redactToken(tok))
+    // any other message that ends in `: "<value>"` (how Postgres reports a rejected input value)
+    .replace(/(:[ \t]*)"[^\n]*"(?=[ \t.]*$)/gm, '$1"?"')
     .replace(/(value too long for type [^\n]*?)(?:: "[^"]*")?$/gim, "$1");
 }
 
@@ -292,7 +311,21 @@ export function parsePgError(output: unknown): PgError | null {
   };
 }
 
-/** An MCP CallToolResult that reports a tool error (`{ content, isError: true }`), also as a JSON string. */
+/**
+ * The enum value Postgres rejected (`invalid input value for enum t: "<value>"`), or null. It is a SQL literal: use
+ * it only to match the knowledge the agent followed, never store it (parsePgError leaves it out).
+ */
+export function rejectedEnumValue(output: unknown): string | null {
+  const c: Collected = { texts: [] };
+  collect(output, c);
+  const m = /invalid input value for enum [^:\n]+: "((?:[^"\n]|"")*)"/i.exec(c.texts.join("\n"));
+  return m ? m[1]!.replace(/""/g, '"') : null;
+}
+
+/**
+ * An MCP CallToolResult that reports a tool error (`{ content: [...], isError: true }`), also as a JSON string.
+ * The `content` array is required, so a non-MCP tool whose own result has an `isError` field does not count.
+ */
 export function isMcpErrorResult(output: unknown): boolean {
   let o = output;
   if (typeof o === "string" && o.trimStart().startsWith("{") && o.length < 200_000) {
@@ -302,7 +335,9 @@ export function isMcpErrorResult(output: unknown): boolean {
       return false;
     }
   }
-  return !!o && typeof o === "object" && !Array.isArray(o) && (o as Record<string, unknown>).isError === true;
+  if (!o || typeof o !== "object" || Array.isArray(o)) return false;
+  const r = o as Record<string, unknown>;
+  return r.isError === true && Array.isArray(r.content);
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -361,8 +396,17 @@ function redactTokens(sql: string): string {
       continue;
     }
     if (ch === "/" && next === "*") {
-      const j = sql.indexOf("*/", i + 2);
-      i = j < 0 ? n : j + 2;
+      // block comments nest in Postgres: `/* a /* b */ c */` is one comment
+      let depth = 1;
+      let j = i + 2;
+      while (j < n && depth > 0) {
+        const pair = sql.slice(j, j + 2);
+        if (pair === "/*" || pair === "*/") {
+          depth += pair === "/*" ? 1 : -1;
+          j += 2;
+        } else j++;
+      }
+      i = j;
       out.push(" ");
       continue;
     }
@@ -415,12 +459,20 @@ function redactTokens(sql: string): string {
       continue;
     }
     if (/[0-9]/.test(ch) || (ch === "." && /[0-9]/.test(next ?? ""))) {
+      // decimal, 1.5e-3, and the Postgres 16 forms: 0xdeadbeef, 0o755, 0b1010, 250_000
       let j = i;
-      while (j < n && /[0-9.]/.test(sql[j]!)) j++;
-      if (/[eE]/.test(sql[j] ?? "") && /[-+0-9]/.test(sql[j + 1] ?? "")) {
+      if (ch === "0" && /[xXoObB]/.test(next ?? "")) {
         j += 2;
-        while (j < n && /[0-9]/.test(sql[j]!)) j++;
+        while (j < n && /[0-9A-Fa-f_]/.test(sql[j]!)) j++;
+      } else {
+        while (j < n && /[0-9._]/.test(sql[j]!)) j++;
+        if (/[eE]/.test(sql[j] ?? "") && /[-+0-9]/.test(sql[j + 1] ?? "")) {
+          j += 2;
+          while (j < n && /[0-9_]/.test(sql[j]!)) j++;
+        }
       }
+      // anything glued to the number (Postgres rejects it as trailing junk) is part of the value too
+      while (j < n && IDENT_PART.test(sql[j]!)) j++;
       out.push("?");
       i = j;
       continue;
@@ -477,14 +529,19 @@ export interface ToolEventLike {
   tool_name?: string | null;
   tool_input?: unknown;
   tool_output?: unknown;
+  /** free text of the event; OTLP ingest puts a failed span's status message here */
+  content?: string | null;
   is_error?: boolean;
   metadata?: Record<string, unknown>;
 }
 
+const UNRECOGNISED_SQL_ERROR = "SQL error (not a recognised Postgres error; text omitted)";
+
 /**
  * Trace ingest for SQL tool events of the Supabase MCP server (`execute_sql`, `apply_migration`, any client
  * prefix): the SQL is redacted, a successful result is replaced by its row count, and a failed one keeps only the
- * parsed Postgres error (values redacted). `metadata.sql_tool` records the tool, server and SQLSTATE. For every
+ * parsed Postgres error (values redacted). The event's `content` (where OTLP puts a failed span's status message)
+ * becomes that redacted message, or null. `metadata.sql_tool` records the tool, server and SQLSTATE. For every
  * tool, an MCP result with `isError: true` marks the event as an error. Other events are returned unchanged.
  */
 export function sanitizeToolEvent<E extends ToolEventLike>(e: E): E & ToolEventLike {
@@ -502,14 +559,18 @@ export function sanitizeToolEvent<E extends ToolEventLike>(e: E): E & ToolEventL
     for (const k of ["query", "sql", "statement"]) if (typeof o[k] === "string") o[k] = redactSql(o[k] as string);
     toolInput = o;
   }
-  const err = isError ? parsePgError(e.tool_output) : null;
+  // the error may be in the result or only in `content` (an OTLP span's status message)
+  const err = isError ? (parsePgError(e.tool_output) ?? (e.content != null ? parsePgError(e.content) : null)) : null;
   const toolOutput = isError
     ? err
       ? { error: err.message, ...(err.code ? { sqlstate: err.code } : {}), ...(err.detail ? { detail: err.detail } : {}), ...(err.hint ? { hint: err.hint } : {}) }
-      : { error: "SQL error (not a recognised Postgres error; text omitted)" }
+      : { error: UNRECOGNISED_SQL_ERROR }
     : summarizeSqlResult(e.tool_output);
+  // content is free text (an error with row values in its DETAIL line, or result rows): it never survives as is
+  const content = e.content === undefined ? {} : { content: e.content === null || !isError ? null : err ? err.message : UNRECOGNISED_SQL_ERROR };
   return {
     ...e,
+    ...content,
     tool_input: toolInput,
     tool_output: toolOutput,
     is_error: isError,

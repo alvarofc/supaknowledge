@@ -154,16 +154,32 @@ test("schema: parse rejects malformed snapshots", () => {
 });
 
 test("schema: triage only follows the schema document of system-opened drift flags", async () => {
-  const { schemaDriftDocument } = await import("../src/curator/engine.ts");
+  const { schemaDriftDocument, schemaDriftDocuments } = await import("../src/curator/engine.ts");
   const base = {
     id: "f1", space_id: "s", created_by: null, trace_id: null, kind: "outdated" as const, concept_id: "c1", concept_path: "data/orders",
     query: null, observation: "x", suggested_fix: null, audience: [], status: "open" as const, synthetic: false, created_at: "",
-    evidence: { schema_drift: { key: "column:public.orders.amount", document_id: "doc-1" } },
+    evidence: { schema_drift: { key: "column:public.orders.amount", source_id: "src-1", document_id: "doc-1" } },
   };
-  assert.equal(schemaDriftDocument(base), "doc-1");
+  assert.deepEqual(schemaDriftDocument(base), { documentId: "doc-1", sourceId: "src-1" });
   assert.equal(schemaDriftDocument({ ...base, created_by: "user-1" }), null, "a flag someone raised cannot pull in documents");
   assert.equal(schemaDriftDocument({ ...base, trace_id: "t1" }), null);
   assert.equal(schemaDriftDocument({ ...base, synthetic: true }), null);
-  assert.equal(schemaDriftDocument({ ...base, evidence: { schema_drift: { document_id: 7 } } }), null);
+  assert.equal(schemaDriftDocument({ ...base, evidence: { schema_drift: { source_id: "src-1", document_id: 7 } } }), null);
+  assert.equal(schemaDriftDocument({ ...base, evidence: { schema_drift: { document_id: "doc-1" } } }), null, "the system always records the source");
   assert.equal(schemaDriftDocument({ ...base, evidence: {} }), null);
+
+  // a flag whose author was deleted (created_by set null) passes the predicate, so the document itself is checked
+  const doc = (id: string, source_id: string, source_kind: string | null, space_id = "s") =>
+    ({ id, source_id, space_id, external_id: id, title: null, url: null, content: "", audience: [], author: null, changed_at: "", source_kind });
+  const docs = [doc("doc-1", "src-1", "schema"), doc("doc-2", "src-2", "notion"), doc("doc-3", "src-1", "schema", "other-space"), doc("doc-4", "src-9", "schema")];
+  const store = { getDocuments: async (ids: string[]) => docs.filter((d) => ids.includes(d.id)) };
+  const flag = (id: string, document_id: string, source_id: string) => ({ ...base, id, evidence: { schema_drift: { key: "k", source_id, document_id } } });
+  const got = await schemaDriftDocuments(store, "s", [
+    flag("ok", "doc-1", "src-1"),
+    flag("not-schema", "doc-2", "src-2"),
+    flag("other-space", "doc-3", "src-1"),
+    flag("wrong-source", "doc-4", "src-1"),
+    flag("missing", "doc-x", "src-1"),
+  ]);
+  assert.deepEqual([...got], [["ok", "doc-1"]]);
 });

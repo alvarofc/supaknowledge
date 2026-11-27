@@ -41,6 +41,13 @@ export interface EvalTask {
 // ---------------------------------------------------------------------------------------------------------
 
 /** Does the text state this USD amount in a common format ($2.1M, $2.14M, 2,140,000, $640K...)? */
+/** Does the text state the count `n` as a whole number ("1284", "1,284")? Not inside a larger number, not rounded. */
+export function mentionsCount(text: string, n: number): boolean {
+  // every number in the text, whole: digits with thousands separators, and a decimal part when there is one
+  const numbers = text.match(/\d+(?:,\d{3})*(?:\.\d+)?/g) ?? [];
+  return numbers.some((t) => Number(t.replace(/,/g, "")) === n);
+}
+
 export function mentionsAmount(text: string, n: number): boolean {
   const t = text.replace(/ /g, " ");
   const forms = new Set([money(n), String(n), n.toLocaleString("en-US")]);
@@ -147,7 +154,7 @@ export const TASKS: EvalTask[] = [
     id: "active-subscriptions",
     title: "Active subscriptions (Supabase app database)",
     prompt: "How many active subscriptions does Acme have, per plan and in total? Use the app database.",
-    check: (a) => mentionsAmount(a, ACTIVE_SUBSCRIPTIONS) || a.includes(String(ACTIVE_SUBSCRIPTIONS)),
+    check: (a) => mentionsCount(a, ACTIVE_SUBSCRIPTIONS),
     correction:
       "Active subscriptions are the rows of billing.subscriptions with status 'live'. The table moved to the billing schema " +
       "and the 'active' label became 'live' in the billing migration.",

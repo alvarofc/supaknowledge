@@ -6,7 +6,7 @@ import { CORRECTIONS_SYSTEM, UNTRUSTED_DATA_RULE, untrusted, withHouseRules } fr
 import { CorrectionSchema, type CorrectionOutput } from "./schemas.ts";
 import type { NewSyntheticFlag } from "./store.ts";
 import { stableHash } from "./hash.ts";
-import { isMcpErrorResult, knowledgeTool, type PgError, parsePgError, redactSql, sqlToolCall } from "../sql-errors.ts";
+import { isMcpErrorResult, knowledgeTool, type PgError, parsePgError, redactSql, rejectedEnumValue, sqlToolCall } from "../sql-errors.ts";
 
 const CORRECTION_CUES = [
   /\b(no|nope),?\s/i,
@@ -227,6 +227,22 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** Did this tool call fail? `is_error`, an MCP `isError` result, or a result that is error text / `{"error": ...}`. */
+function failedCall(e: TraceEvent): boolean {
+  const text = typeof e.tool_output === "string" ? e.tool_output : "";
+  return !!e.is_error || isMcpErrorResult(e.tool_output) || /^\s*(?:ERROR:|\{\s*"error")/.test(text);
+}
+
+/**
+ * The path of the skill a `load_skill` call returned, from its `path: <path> | revision: ...` line. A bare name
+ * (`revenue-report`) is resolved by suffix, so the path cannot be derived from the name.
+ */
+function loadedSkillPath(output: unknown): string | null {
+  const text = outputText(output).replace(/\\n/g, "\n");
+  const path = /^path: ([A-Za-z0-9_][A-Za-z0-9_./-]*)(?:\s|$)/m.exec(text)?.[1];
+  return path && !path.includes("..") ? path : null;
+}
+
 /** The identifier a flag is about, as "column revenue_usd" / "table billing.subscriptions"... */
 function subject(err: PgError): { label: string; leaf: string | null } {
   const id = err.identifiers;
@@ -235,7 +251,8 @@ function subject(err: PgError): { label: string; leaf: string | null } {
   if (id.relation) return { label: `table ${id.relation}`, leaf: leafOf(id.relation) };
   if (id.schema) return { label: `schema ${id.schema}`, leaf: id.schema };
   if (id.function) return { label: `function ${id.function}`, leaf: leafOf(id.function.replace(/\(.*$/, "")) };
-  if (id.type && id.value !== undefined) return { label: `enum ${id.type} value "${id.value}"`, leaf: id.value || null };
+  // the rejected enum value is a SQL literal and is never kept (see parsePgError): the flag names the enum type
+  if (id.type && err.condition === "invalid_enum_value") return { label: `enum ${id.type}`, leaf: leafOf(id.type) };
   if (id.type) return { label: `type ${id.type}`, leaf: leafOf(id.type) };
   if (id.role) return { label: `role ${id.role}`, leaf: id.role };
   if (id.operator) return { label: `operator ${id.operator}`, leaf: null };
@@ -273,9 +290,7 @@ export function sqlErrorFlags(trace: Trace, max = MAX_SQL_FLAGS_PER_TRACE): NewS
     if (e.role !== "tool") continue;
     const call = sqlToolCall(e);
     if (!call) continue;
-    const text = typeof e.tool_output === "string" ? e.tool_output : "";
-    const failed = !!e.is_error || isMcpErrorResult(e.tool_output) || /^\s*(?:ERROR:|\{\s*"error")/.test(text);
-    if (!failed) continue;
+    if (!failedCall(e)) continue;
     const err = parsePgError(e.tool_output);
     if (!err?.knowledge) continue;
     const subj = subject(err);
@@ -287,25 +302,31 @@ export function sqlErrorFlags(trace: Trace, max = MAX_SQL_FLAGS_PER_TRACE): NewS
     let recovery: TraceEvent | null = null;
     for (let j = i + 1; j < events.length; j++) {
       const r = events[j]!;
-      if (r.role !== "tool" || r.is_error || isMcpErrorResult(r.tool_output)) continue;
+      if (r.role !== "tool" || failedCall(r)) continue;
       const rc = sqlToolCall(r);
       if (rc && rc.tool === call.tool && rc.sql) {
         recovery = r;
         break;
       }
     }
-    // the knowledge the agent followed: the latest concept it read before the error that names the identifier
+    // the knowledge the agent followed: the latest concept it read before the error that names the identifier.
+    // For an enum error that is the rejected label (the concept the agent took it from), else the enum type. The
+    // label is a SQL literal: it is only matched here, never written to the flag.
+    const label = err.condition === "invalid_enum_value" ? rejectedEnumValue(e.tool_output) : null;
     let consulted: string | null = null;
-    if (subj.leaf) {
-      const re = new RegExp(`(^|[^A-Za-z0-9_])${escapeRe(subj.leaf)}($|[^A-Za-z0-9_])`, "i");
+    let mentions: string | null = null;
+    for (const leaf of [label, subj.leaf]) {
+      if (!leaf || consulted) continue;
+      const re = new RegExp(`(^|[^A-Za-z0-9_])${escapeRe(leaf)}($|[^A-Za-z0-9_])`, "i");
       for (let j = i - 1; j >= 0 && !consulted; j--) {
         const k = events[j]!;
         const kt = k.role === "tool" && !k.is_error ? knowledgeTool(k.tool_name) : null;
         if (!kt || kt.tool === "search_knowledge" || !re.test(outputText(k.tool_output))) continue;
         const input = (k.tool_input ?? {}) as Record<string, unknown>;
         if (kt.tool === "read_concept" && typeof input.path === "string") consulted = input.path;
-        if (kt.tool === "load_skill" && typeof input.name === "string") consulted = input.name.includes("/") ? input.name : `skills/${input.name}`;
+        if (kt.tool === "load_skill" && typeof input.name === "string") consulted = loadedSkillPath(k.tool_output) ?? (input.name.includes("/") ? input.name : null);
       }
+      if (consulted) mentions = leaf === label ? "the rejected value" : leaf;
     }
 
     const privilege = err.condition === "insufficient_privilege" || err.condition === "rls_violation";
@@ -313,7 +334,7 @@ export function sqlErrorFlags(trace: Trace, max = MAX_SQL_FLAGS_PER_TRACE): NewS
     const observation = [
       `${call.tool} failed with ${err.code ?? "a Postgres error"} (${err.condition}): ${err.message}.`,
       CONDITION_TEXT[err.condition] ? `Postgres says ${CONDITION_TEXT[err.condition]} (${subj.label}).` : "",
-      consulted ? `Before this call the agent read ${consulted}, which mentions ${subj.leaf}.` : "",
+      consulted ? `Before this call the agent read ${consulted}, which mentions ${mentions}.` : "",
       recovery ? "A later call of the same tool succeeded (recovery_sql in the evidence)." : "The agent did not recover in this trace.",
     ].filter(Boolean).join(" ");
     const suggestion = err.identifiers.suggestion

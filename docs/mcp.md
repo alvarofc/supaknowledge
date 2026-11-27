@@ -225,8 +225,10 @@ and a bare `execute_sql` all count.
    by themselves, so there the flag is the path.
 4. Trace ingest stores the call without values: literals in the SQL become `'?'` and `?`, a successful result is
    replaced by its row count, and a failure keeps only the parsed Postgres error (SQLSTATE, message, hint), with
-   values in it (`Key (email)=(…)`, `Failing row contains (…)`) redacted. An MCP result with `isError: true` is stored
-   as an error even when the client recorded it as a normal result.
+   values in it (`Key (email)=(…)`, `Failing row contains (…)`, the rejected enum label, invalid input, literal
+   tokens of a syntax error) redacted. The event's text (`content`, where OTLP puts a span's status message) keeps
+   the same redacted message. An MCP result (`{ content, isError: true }`) is stored as an error even when the
+   client recorded it as a normal result.
 5. The curator's first step turns every failed SQL call whose error knowledge could have prevented into a synthetic
    flag, without a model call. The flag names the identifier (`column revenue_usd`) and carries the redacted failing
    SQL, the error, Postgres's hint and the redacted SQL of a later call of the same tool that succeeded. When the
@@ -240,7 +242,7 @@ and a bare `execute_sql` all count.
 |---|---|---|
 | undefined column, table, schema, function or type | `42703`, `42P01`, `3F000`, `42883`, `42704` | `incorrect` on the concept the agent followed, else `missing` |
 | permission denied, row level security violation | `42501` | `missing` (who may read or write it), on the concept when known |
-| invalid enum value | `22P02` | `incorrect` on the concept when known, else `missing` |
+| invalid enum value | `22P02` | `incorrect` on the concept when known, else `missing`; names the enum type, never the rejected label |
 | syntax errors and other errors | | no flag: the agent's mistake, not the knowledge's |
 
 The same mining applies to any tool whose input is SQL (`{ "sql": ... }` or `{ "query": ... }`), such as your own
