@@ -5,6 +5,36 @@ export const SUPABASE_OAUTH_TOKEN_URL = "https://api.supabase.com/v1/oauth/token
 export const FORWARDED_PARAMS = ["code", "state", "error", "error_description"] as const;
 export const MAX_BODY_BYTES = 8192;
 
+/**
+ * The request body as text, or null when it is larger than `max` bytes. A declared Content-Length over the limit
+ * is refused before anything is read; otherwise the stream is read only until it passes the limit.
+ */
+export async function readLimitedText(req: Request, max = MAX_BODY_BYTES): Promise<string | null> {
+  const declared = req.headers.get("content-length");
+  if (declared !== null && !(Number(declared) <= max)) return null;
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+
 export interface BrokerConfig {
   clientId: string;
   clientSecret: string;

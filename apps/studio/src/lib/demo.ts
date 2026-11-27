@@ -6,6 +6,13 @@ export function demoEnabled(value: string | undefined): boolean {
   return /^(1|true|on)$/i.test((value ?? "").trim());
 }
 
+/** The sign-in page's demo check: optional, so a failed check leaves the demo button off and the form in place. */
+export function demoModeOrOff(check: () => Promise<{ enabled: boolean }>): Promise<{ enabled: boolean }> {
+  return Promise.resolve()
+    .then(check)
+    .catch(() => ({ enabled: false }));
+}
+
 export type DemoJoin = { workspace: string; space: string };
 
 /** What join_demo() returned, or null when it is not a { workspace, space } object. */

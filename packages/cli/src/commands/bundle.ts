@@ -47,7 +47,7 @@ export function registerBundle(program: Command, run: Runner): void {
     .action(run(pullCmd));
 }
 
-function loadDir(ctx: Ctx, dir: string): BundleFile[] {
+export function loadDir(ctx: Ctx, dir: string): BundleFile[] {
   const abs = resolve(ctx.io.cwd, dir);
   let r;
   try {
@@ -62,8 +62,8 @@ function loadDir(ctx: Ctx, dir: string): BundleFile[] {
 
 const count = (v: unknown): number => (Array.isArray(v) ? v.length : Number(v ?? 0));
 
-export async function importCmd(ctx: Ctx, dir: string, opts: { apply?: boolean; title?: string }): Promise<void> {
-  const files = loadDir(ctx, dir);
+/** `files`: the bundle already read with loadDir (callers that must validate it before doing anything else). */
+export async function importCmd(ctx: Ctx, dir: string, opts: { apply?: boolean; title?: string }, files = loadDir(ctx, dir)): Promise<void> {
   const sp = await ctx.space();
   let res: ImportResponse;
   let via = "function";

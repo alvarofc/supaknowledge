@@ -75,7 +75,9 @@ npx kf deploy --login --project-ref <project-ref> --studio-url https://studio.ex
   Management API cannot return it later; you need it only for direct database connections.
 - kf waits until the new project is `ACTIVE_HEALTHY` (up to 10 minutes), then runs the seven steps above.
 - The access and refresh tokens are saved in `~/.config/supaknowledge/config.json` (mode 0600) under
-  `supabase_oauth` and refreshed on the next run. `kf logout --supabase` forgets them.
+  `supabase_oauth` and refreshed on the next run. `kf logout --supabase` deletes them from that file only: the
+  authorization itself stays valid until you revoke the app in your organization's OAuth app settings in the
+  Supabase dashboard (do that if the config file may have been copied).
 - Without a terminal, pass `--project-ref`, or `--create-project` (plus `--org` when the account belongs to several
   organizations). The browser sign-in needs a desktop session; CI jobs keep using `SUPABASE_ACCESS_TOKEN`.
 
@@ -348,7 +350,7 @@ also limits anonymous sign-ins per IP address (`rate_limit.anonymous_users`).
    CAPTCHA protection off: Studio's demo button does not send a CAPTCHA token.
 3. **Demo space.** Sign up in Studio (or with `kf login`) as the operator, then load the bundle into a workspace of
    its own. Visitors join the workspace as members, so `kf demo enable` refuses a workspace with other spaces that
-   every member can read.
+   every member can read, and while the demo is on, new spaces in that workspace must be private.
 
    ```bash
    npx kf init --workspace acme-demo --space revenue

@@ -37,7 +37,11 @@ export function registerAuth(program: Command, run: Runner): void {
           const had = !!ctx.config().supabase_oauth;
           ctx.config().supabase_oauth = null;
           ctx.saveConfig();
-          ctx.out({ ok: true, supabase: had }, () => (had ? "Forgot the saved Supabase sign-in." : "No saved Supabase sign-in."));
+          ctx.out({ ok: true, supabase: had }, () =>
+            had
+              ? "Deleted the saved Supabase tokens. The authorization stays valid on Supabase until you revoke the app in your organization's OAuth app settings."
+              : "No saved Supabase sign-in.",
+          );
           return;
         }
         const prof = ctx.profile();

@@ -183,6 +183,10 @@ async function deploy(ctx: Ctx, opts: DeployOpts): Promise<void> {
   if (opts.createProject && opts.dryRun) throw usage("--dry-run cannot preview a project that does not exist yet", "create it without --dry-run, or pass --project-ref");
   if (opts.createProject !== undefined && !opts.createProject.trim()) throw usage("--create-project needs a project name");
   const oauth = opts.login ? oauthSetup(io.env) : null;
+  // picking a project is a prompt: without a terminal, fail before the browser sign-in
+  if (opts.login && !ref && !opts.createProject && !io.stdinIsTTY) {
+    throw usage("--login without --project-ref needs a terminal to pick a project", "pass --project-ref <ref> or --create-project <name>");
+  }
   const dir = resolve(io.cwd, opts.dir ?? ".");
   for (const p of ["supabase/config.jsonc", "supabase/migrations", "supabase/functions"]) {
     if (!existsSync(join(dir, p))) throw usage("run kf deploy from a clone of the supaknowledge repository (or pass --dir)", `${join(dir, p)} not found`);
@@ -636,13 +640,22 @@ async function deploy(ctx: Ctx, opts: DeployOpts): Promise<void> {
   });
 }
 
+/**
+ * The command that opens `url` in the default browser. On Windows, rundll32 receives the URL as one argument:
+ * `cmd /c start` would parse it and cut it at the first `&`.
+ */
+export function browserCommand(platform: NodeJS.Platform, url: string): [string, string[]] {
+  if (platform === "darwin") return ["open", [url]];
+  if (platform === "win32") return ["rundll32", ["url.dll,FileProtocolHandler", url]];
+  return ["xdg-open", [url]];
+}
+
 /** Best effort: the URL is printed as well, so a failure here only means the visitor copies it. */
 const defaultOpenBrowser = (url: string): Promise<void> =>
   new Promise((done) => {
-    const [cmd, args] =
-      process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
+    const [cmd, args] = browserCommand(process.platform, url);
     try {
-      const child = spawn(cmd as string, args as string[], { stdio: "ignore", detached: true });
+      const child = spawn(cmd, args, { stdio: "ignore", detached: true });
       child.on("error", () => done());
       child.unref();
       done();
@@ -710,18 +723,25 @@ async function chooseProject(
     }
   }
 
+  if (opts.dryRun) throw usage("--dry-run cannot create a project", "pick an existing project, or run without --dry-run");
   const dbPass = randomHex(16);
+  // printed before the request: if the response is lost, the project may still exist with this password
+  ctx.note(`${c.bold("Database password")} for the new project (shown once; kf does not store it, and the Management API cannot return it later):\n  ${dbPass}`);
   ctx.note(`Creating project ${name} in ${org.slug}${opts.region ? ` (${opts.region})` : ""}...`);
   let project: ProjectSummary;
   try {
     project = await account.createProject({ name, organizationSlug: org.slug, dbPass, region: opts.region });
   } catch (e) {
     if (e instanceof ApiError && e.status === 402) throw new CliError(`Supabase refused to create the project (HTTP 402): ${e.message}`, { hint: "the organization's plan does not allow another project" });
+    if (e instanceof ApiError && (e.status === 0 || e.status >= 500)) {
+      throw new CliError(`kf could not confirm that project ${name} was created: ${e.message}`, {
+        hint: `before running this again, check the projects of ${org.slug} in the Supabase dashboard. If ${name} is there, run kf deploy --login --project-ref <its ref>; its database password is the one printed above`,
+      });
+    }
     throw e;
   }
   const ref = project.ref ?? project.id;
   if (!ref || !REF_RE.test(ref)) throw new CliError("the Management API returned no project ref for the new project");
-  ctx.note(`${c.bold("Database password")} (shown once; kf does not store it, and the Management API cannot return it later):\n  ${dbPass}`);
   let status = project.status ?? "";
   for (let i = 0; status !== "ACTIVE_HEALTHY"; i++) {
     if (/INIT_FAILED|REMOVED|GOING_DOWN/.test(status)) throw new CliError(`project ${ref} is ${status}`, { hint: "check the project in the Supabase dashboard" });

@@ -11,15 +11,15 @@
 //
 // Secrets: KF_SUPABASE_OAUTH_CLIENT_ID, KF_SUPABASE_OAUTH_CLIENT_SECRET, KF_SUPABASE_OAUTH_REDIRECT_URI
 // (https://<ref>.supabase.co/functions/v1/oauth-broker/callback). Deploy with --no-verify-jwt.
-import { brokerConfig, loopbackRedirect, MAX_BODY_BYTES, SUPABASE_OAUTH_TOKEN_URL, tokenRequest } from "./lib.ts";
+import { brokerConfig, loopbackRedirect, readLimitedText, SUPABASE_OAUTH_TOKEN_URL, tokenRequest } from "./lib.ts";
 
 const noStore = { "Cache-Control": "no-store" };
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json", ...noStore } });
 
 async function readParams(req: Request): Promise<URLSearchParams | null> {
-  const text = await req.text();
-  if (text.length > MAX_BODY_BYTES) return null;
+  const text = await readLimitedText(req);
+  if (text === null) return null;
   if ((req.headers.get("content-type") ?? "").includes("application/json")) {
     try {
       const o = JSON.parse(text) as Record<string, unknown>;

@@ -3,7 +3,7 @@
 import type { Command } from "commander";
 import { CliError, must, type Ctx } from "../context.ts";
 import type { Runner } from "../program.ts";
-import { importCmd } from "./bundle.ts";
+import { importCmd, loadDir } from "./bundle.ts";
 
 type DemoStatus = {
   space_id: string;
@@ -84,15 +84,17 @@ export function registerDemo(program: Command, run: Runner): void {
     )
     .action(
       run(async (ctx: Ctx, opts: { bundle?: string }) => {
+        // read the bundle first: a wrong path must fail before the reset deletes anything
+        const files = opts.bundle ? loadDir(ctx, opts.bundle) : null;
         const sp = await ctx.space();
         const db = await ctx.db();
         const r = (await must(db.rpc("kf_demo_reset", { p_space: sp.id }))) as DemoReset;
-        if (!opts.bundle) {
+        if (!opts.bundle || !files) {
           ctx.out(r, () => `${sp.ref}: ${resetLine(r)}`);
           return;
         }
         ctx.note(`${sp.ref}: ${resetLine(r)}`);
-        await importCmd(ctx, opts.bundle, { apply: true, title: "Demo reset: re-import the demo bundle" });
+        await importCmd(ctx, opts.bundle, { apply: true, title: "Demo reset: re-import the demo bundle" }, files);
       }),
     );
 

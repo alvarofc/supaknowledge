@@ -7,7 +7,8 @@
 --     and Auth's per-IP limit on anonymous sign-ins (and optional CAPTCHA) applies. A shared demo account would
 --     need a public password, pool every visitor into one rate limit and let one visitor read or sign out the others.
 --   * `join_demo()` adds the calling anonymous user to a space listed in private.demo_spaces as a workspace
---     `member` and a space `reader`, and records them in private.demo_visitors.
+--     `member` and a space `reader`, and records them in private.demo_visitors (current visitors of the space) and
+--     private.demo_accounts (every account that ever joined a demo; kept across resets).
 --   * Demo visitors are restricted principals: private.is_oauth_client() is now also true for them, so every
 --     existing OAuth-client rule applies (no administration, no workspaces, members, groups, grants, spaces,
 --     sources, secrets or agents; no proposals, approvals, rejections, verifications or reverts). On top of that
@@ -42,15 +43,33 @@ create table if not exists private.demo_visitors (
 create index if not exists demo_visitors_space_idx on private.demo_visitors (space_id);
 revoke all on private.demo_visitors from public, anon, authenticated, service_role;
 
+-- every account that joined a demo. The reset deletes anonymous visitors, but a visitor who converted the account
+-- (is_anonymous false) keeps it; this row keeps them a restricted principal after their demo_visitors row is gone.
+create table if not exists private.demo_accounts (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  first_joined_at timestamptz not null default now()
+);
+revoke all on private.demo_accounts from public, anon, authenticated, service_role;
+insert into private.demo_accounts (user_id) select distinct v.user_id from private.demo_visitors v on conflict do nothing;
+
+-- every flag a demo visitor created, so the reset finds it even after the visitor's user is gone (flags.created_by
+-- is then null, like the flags of any deleted account)
+create table if not exists private.demo_flags (
+  flag_id uuid primary key,
+  space_id uuid not null references public.spaces (id) on delete cascade
+);
+create index if not exists demo_flags_space_idx on private.demo_flags (space_id);
+revoke all on private.demo_flags from public, anon, authenticated, service_role;
+
 -- ---------------------------------------------------------------------------------------------------------
 -- identity
 -- ---------------------------------------------------------------------------------------------------------
 -- The current principal is a demo visitor: an anonymous session, or a user who joined through join_demo()
--- (still true if they later converted the anonymous account into a permanent one).
+-- (still true if they later converted the anonymous account into a permanent one, also after a reset).
 create or replace function private.is_demo_visitor() returns boolean
 language sql stable security definer set search_path = '' as $$
   select coalesce((select auth.jwt()) ->> 'is_anonymous', '') = 'true'
-      or exists (select 1 from private.demo_visitors v where v.user_id = (select auth.uid()));
+      or exists (select 1 from private.demo_accounts a where a.user_id = (select auth.uid()));
 $$;
 revoke execute on function private.is_demo_visitor() from public, anon;
 grant execute on function private.is_demo_visitor() to authenticated, service_role;
@@ -59,7 +78,7 @@ create or replace function private.is_demo_visitor_user(p_uid uuid) returns bool
 language sql stable security definer set search_path = '' as $$
   select p_uid is not null and (
     exists (select 1 from auth.users u where u.id = p_uid and u.is_anonymous)
-    or exists (select 1 from private.demo_visitors v where v.user_id = p_uid)
+    or exists (select 1 from private.demo_accounts a where a.user_id = p_uid)
   );
 $$;
 revoke execute on function private.is_demo_visitor_user(uuid) from public, anon, authenticated;
@@ -86,7 +105,8 @@ create policy "trace_events: no demo visitor insert" on public.trace_events as r
   with check (not (select private.is_demo_visitor()));
 
 -- flags from demo visitors: size limits and rate limits (private.rate_events is pruned daily by
--- util.cleanup_invitations(), which keeps the last day)
+-- util.cleanup_invitations(), which keeps the last day). One transaction-scoped lock serializes demo flags, so
+-- concurrent requests cannot all pass the counts before any of them records its event.
 create or replace function private.demo_flag_limit() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -104,6 +124,7 @@ begin
      or pg_column_size(new.evidence) > 4096 then
     raise exception 'flag too long for the demo (observation and suggested fix: 2000 characters, query: 1000)' using errcode = '22001';
   end if;
+  perform pg_advisory_xact_lock(hashtextextended('supaknowledge.demo_flag', 0));
   if (select count(*) from private.rate_events r
        where r.actor = new.created_by and r.action = 'demo_flag' and r.at > now() - interval '1 hour') >= d.flags_per_visitor_per_hour then
     raise exception 'demo flag limit reached (% per hour); try again later', d.flags_per_visitor_per_hour using errcode = 'PT429';
@@ -113,6 +134,7 @@ begin
     raise exception 'the demo has reached its daily flag limit; try again tomorrow' using errcode = 'PT429';
   end if;
   insert into private.rate_events (actor, action) values (new.created_by, 'demo_flag'), (new.space_id, 'demo_space_flag');
+  insert into private.demo_flags (flag_id, space_id) values (new.id, new.space_id) on conflict do nothing;
   return new;
 end;
 $$;
@@ -133,6 +155,31 @@ language sql stable security definer set search_path = '' as $$
   end;
 $$;
 revoke execute on function private.demo_workspace_error(uuid) from public, anon, authenticated;
+
+-- Demo visitors are workspace members, so while a workspace hosts a demo no other space in it may become visible to
+-- every member (a new space defaults to visibility 'workspace').
+create or replace function private.guard_demo_workspace() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if new.visibility = 'workspace' and exists (
+       select 1 from private.demo_spaces d join public.spaces s on s.id = d.space_id
+        where s.workspace_id = new.workspace_id and s.id <> new.id) then
+    raise exception 'this workspace hosts a public demo, and its visitors would read a space visible to every member; create the space as private, or disable the demo first'
+      using errcode = '42501';
+  end if;
+  -- a demo space moving into a workspace that has a space visible to every member
+  if tg_op = 'UPDATE' and new.workspace_id is distinct from old.workspace_id
+     and exists (select 1 from private.demo_spaces d where d.space_id = new.id)
+     and exists (select 1 from public.spaces o where o.workspace_id = new.workspace_id and o.id <> new.id and o.visibility = 'workspace') then
+    raise exception 'the target workspace has spaces visible to every member; demo visitors would read them' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function private.guard_demo_workspace() from public, anon, authenticated;
+drop trigger if exists spaces_guard_demo_workspace on public.spaces;
+create trigger spaces_guard_demo_workspace before insert or update of visibility, workspace_id on public.spaces
+  for each row execute function private.guard_demo_workspace();
 
 -- Called by Studio right after an anonymous sign-in. p_space: one of the demo spaces (default: the only one, or
 -- the first enabled).
@@ -168,6 +215,8 @@ begin
   insert into public.space_members (space_id, user_id, role) values (v_space.id, v_uid, 'reader')
   on conflict do nothing;
   insert into private.demo_visitors (user_id, space_id) values (v_uid, v_space.id)
+  on conflict do nothing;
+  insert into private.demo_accounts (user_id) values (v_uid)
   on conflict do nothing;
 
   return jsonb_build_object('space_id', v_space.id, 'workspace', v_ws.slug, 'space', v_space.slug, 'space_name', v_space.name);
@@ -245,6 +294,7 @@ declare
   v_ws uuid;
   v_visitors uuid[];
   n_flags int; n_proposals int; n_traces int; n_usage int; n_users int;
+  v_out jsonb;
 begin
   select * into d from private.demo_spaces s where s.space_id = p_space for update;
   if not found then
@@ -253,11 +303,13 @@ begin
   select s.workspace_id into v_ws from public.spaces s where s.id = p_space;
   select coalesce(array_agg(v.user_id), '{}') into v_visitors from private.demo_visitors v where v.space_id = p_space;
 
-  -- visitor flags, and flags whose (visitor) creator was already deleted
+  -- visitor flags, including those whose visitor was already deleted (not other flags without a creator)
   delete from public.flags f
    where f.space_id = p_space
-     and (f.created_by = any (v_visitors) or (f.created_by is null and not f.synthetic and f.created_at >= d.enabled_at));
+     and (f.created_by = any (v_visitors)
+          or exists (select 1 from private.demo_flags df where df.flag_id = f.id and df.space_id = p_space));
   get diagnostics n_flags = row_count;
+  delete from private.demo_flags df where df.space_id = p_space;
   -- proposals the curator drafted from them (nothing applied is touched: revisions keep their history)
   delete from public.proposals p
    where p.space_id = p_space and p.status <> 'applied' and p.created_at >= d.enabled_at;
@@ -268,7 +320,10 @@ begin
   get diagnostics n_usage = row_count;
 
   -- memberships (removing the workspace membership also removes the space membership), their audit rows,
-  -- rate-limit counters, then the anonymous users that belong to no other demo space
+  -- rate-limit counters, then the anonymous users that belong to no other demo space (a converted visitor keeps
+  -- the account, and stays restricted through private.demo_accounts). The per-visitor membership
+  -- audit rows go (otherwise every anonymous sign-in grows the audit log for good); the demo.reset row below
+  -- records how many visitors were removed.
   delete from public.workspace_members wm
    where wm.workspace_id = v_ws and wm.user_id = any (v_visitors) and wm.role = 'member'
      and not exists (select 1 from private.demo_visitors o join public.spaces s on s.id = o.space_id
@@ -286,8 +341,10 @@ begin
   get diagnostics n_users = row_count;
 
   update private.demo_spaces s set last_reset_at = now() where s.space_id = p_space;
-  return jsonb_build_object('space_id', p_space, 'flags', n_flags, 'proposals', n_proposals, 'traces', n_traces,
-                            'usage', n_usage, 'visitors', coalesce(array_length(v_visitors, 1), 0), 'users_deleted', n_users);
+  v_out := jsonb_build_object('space_id', p_space, 'flags', n_flags, 'proposals', n_proposals, 'traces', n_traces,
+                              'usage', n_usage, 'visitors', coalesce(array_length(v_visitors, 1), 0), 'users_deleted', n_users);
+  perform private.audit(p_space, 'demo.reset', 'space', p_space, v_out - 'space_id');
+  return v_out;
 end;
 $$;
 revoke execute on function private.demo_reset(uuid) from public, anon, authenticated;

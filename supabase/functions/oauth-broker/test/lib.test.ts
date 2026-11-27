@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { brokerConfig, loopbackRedirect, portFromState, tokenRequest } from "../lib.ts";
+import { brokerConfig, loopbackRedirect, MAX_BODY_BYTES, portFromState, readLimitedText, tokenRequest } from "../lib.ts";
 
 const cfg = { clientId: "client-1", clientSecret: "secret-1", redirectUri: "https://ref.supabase.co/functions/v1/oauth-broker/callback" };
 const state = (o: unknown) => btoa(JSON.stringify(o)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -52,4 +52,25 @@ Deno.test("authorization_code needs PKCE and this broker's redirect URI; the sec
   }
   const refresh = tokenRequest(new URLSearchParams({ grant_type: "refresh_token", refresh_token: "rt" }), cfg);
   assert(refresh.ok && refresh.body.get("refresh_token") === "rt");
+});
+
+Deno.test("request bodies over the limit are refused without reading them whole", async () => {
+  const post = (body: BodyInit, headers: Record<string, string> = {}) => new Request("https://x/token", { method: "POST", body, headers });
+  assert.equal(await readLimitedText(post("grant_type=refresh_token&refresh_token=r")), "grant_type=refresh_token&refresh_token=r");
+  assert.equal(await readLimitedText(post("x".repeat(MAX_BODY_BYTES))), "x".repeat(MAX_BODY_BYTES), "exactly the limit is fine");
+  assert.equal(await readLimitedText(post("x".repeat(MAX_BODY_BYTES + 1))), null);
+  assert.equal(await readLimitedText(post("é".repeat(MAX_BODY_BYTES / 2 + 1))), null, "the limit counts bytes, not characters");
+  assert.equal(await readLimitedText(post("small", { "content-length": String(MAX_BODY_BYTES + 1) })), null, "declared length over the limit");
+
+  // a streamed body without Content-Length stops being read once it passes the limit
+  let pulled = 0;
+  const chunk = new Uint8Array(1024);
+  const endless = new ReadableStream<Uint8Array>({
+    pull(c) {
+      pulled++;
+      c.enqueue(chunk);
+    },
+  });
+  assert.equal(await readLimitedText(post(endless)), null);
+  assert.ok(pulled <= MAX_BODY_BYTES / 1024 + 2, `read ${pulled} chunks`);
 });

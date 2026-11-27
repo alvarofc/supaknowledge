@@ -48,6 +48,18 @@ describe("kf demo", () => {
     assert.match(r.stdout, /applied/);
   });
 
+  it("reset --bundle with a missing or empty directory fails before resetting anything", async () => {
+    const h = harness();
+    h.routes.push(spaceRoute, (c) => (c.url.endsWith("/rpc/kf_demo_reset") ? json(RESET) : undefined));
+    const empty = join(h.dir, "empty");
+    mkdirSync(empty);
+    for (const dir of [join(h.dir, "missing"), empty]) {
+      const r = await h.run("demo", "reset", "--bundle", dir);
+      assert.equal(r.code, 2, dir);
+    }
+    assert.ok(!h.calls.some((c) => c.url.endsWith("/rpc/kf_demo_reset")), "the reset did not run");
+  });
+
   it("a refused call (not a workspace owner) fails with the database message", async () => {
     const h = harness();
     h.routes.push(spaceRoute, (c) =>

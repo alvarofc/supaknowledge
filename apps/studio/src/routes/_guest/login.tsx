@@ -1,6 +1,7 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { AuthForm } from "@/components/auth/auth-form";
 import { DemoSignIn } from "@/components/auth/demo-sign-in";
+import { demoModeOrOff } from "@/lib/demo";
 import { title } from "@/lib/meta";
 import { safeNext } from "@/lib/safe-next";
 import { loadDemoMode } from "@/server/demo.functions";
@@ -13,7 +14,7 @@ export const Route = createFileRoute("/_guest/login")({
   beforeLoad: ({ context, search }) => {
     if (context.user) throw redirect({ href: safeNext(search.next) });
   },
-  loader: () => loadDemoMode(),
+  loader: () => demoModeOrOff(() => loadDemoMode()),
   head: () => ({ meta: [title("Sign in")] }),
   component: LoginPage,
 });

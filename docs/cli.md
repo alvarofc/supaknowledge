@@ -64,7 +64,7 @@ kf mcp-config --client claude-code     # or connect over MCP
 |---|---|
 | `kf login [--url] [--publishable-key] [--email --password \| --password-stdin] [--token <jwt\|skn_...> \| --token-stdin]` | Signs in and saves the session in the profile. An agent key is exchanged for a refreshable agent session. |
 | `kf logout` | Revokes the session (`/auth/v1/logout`) and removes it from the profile. |
-| `kf logout --supabase` | Forgets the Supabase sign-in saved by `kf deploy --login` (the profile's session stays). |
+| `kf logout --supabase` | Deletes the Supabase tokens saved by `kf deploy --login` from the config file (the profile's session stays). The authorization stays valid on Supabase until you revoke the app in the dashboard. |
 | `kf whoami` | User or agent, workspaces with roles, and your role on the current space. |
 | `kf init --workspace <slug> --space <slug> [--name] [--workspace-name] [--description] [--visibility workspace\|private] [--dir]` | Creates the workspace (`create_workspace`) and space (`create_space`) when missing, then writes `.supaknowledge.json`. Re-running it only selects. `--space acme/finance` works too. |
 

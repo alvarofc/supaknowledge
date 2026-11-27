@@ -67,8 +67,10 @@ Provenance needs nothing else: the `npm` job already has `id-token: write`, and 
 
 8. Create a GitHub release for the tag with the changelog section as its notes.
 
-If a publish job fails halfway, fix the cause and run the workflow again on the tag: the npm job skips versions that
-are already on npm, and the PyPI upload skips existing files.
+If a publish job fails halfway, fix the cause and re-run the failed jobs of the tag's run (Actions, the run, **Re-run
+failed jobs**). To start the workflow by hand on the tag instead, uncheck `dry_run`: it is checked by default, and a
+dry run publishes nothing but still passes. The npm job skips versions that are already on npm, and the PyPI upload
+skips existing files.
 
 ## Supabase OAuth app and token broker
 
