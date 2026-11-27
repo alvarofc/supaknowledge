@@ -7,8 +7,26 @@
 
 alter type public.connector_kind add value if not exists 'schema';
 
--- one live drift flag per concept and changed identifier. Only system flags (no author) count, so a flag someone
--- raises by hand with the same evidence never blocks or collides with one.
+-- `evidence.schema_drift` marks a flag kf_record_schema_drift() opened: the unique index below dedupes on it and
+-- the curator's triage pulls in the schema document it cites. A flag with an author (flag_knowledge() always sets
+-- one) never keeps it, so the marker cannot be forged and still means "system flag" after created_by is set null
+-- by the author's deletion. Only inserts without an author (this function, the service role) can carry it.
+create or replace function private.flags_strip_schema_drift() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  new.evidence := new.evidence - 'schema_drift';
+  return new;
+end;
+$$;
+revoke execute on function private.flags_strip_schema_drift() from public, anon, authenticated;
+drop trigger if exists flags_strip_schema_drift on public.flags;
+create trigger flags_strip_schema_drift before insert on public.flags
+  for each row when (new.created_by is not null and jsonb_typeof(new.evidence) = 'object' and new.evidence ? 'schema_drift')
+  execute function private.flags_strip_schema_drift();
+update public.flags set evidence = evidence - 'schema_drift'
+ where created_by is not null and jsonb_typeof(evidence) = 'object' and evidence ? 'schema_drift';
+
+-- one live drift flag per concept and changed identifier. Only system flags (no author) count.
 create unique index if not exists flags_schema_drift_live
   on public.flags (concept_id, (evidence #>> '{schema_drift,key}'))
   where created_by is null and status in ('open', 'in_proposal') and evidence ? 'schema_drift';

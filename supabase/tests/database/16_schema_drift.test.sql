@@ -1,7 +1,7 @@
 -- kf_record_schema_drift(): schema drift flags from a `schema` source (migration 20261127000100).
 begin;
 \ir _fixture.psql
-select plan(18);
+select plan(22);
 
 select tests.as_postgres();
 -- no active run, so a drift can start one
@@ -74,16 +74,30 @@ update public.flags set status = 'resolved' where id = tests.id('f_drift');
 select tests.as_service();
 select is(public.kf_record_schema_drift(tests.id('src_schema'), tests.drift('c_orders')), 1, 'once resolved, the same drift flags again');
 
--- a flag someone raised by hand with the same evidence neither blocks nor collides
+-- a flag someone raises by hand cannot pass for a drift flag, even once its author is deleted (created_by is
+-- ON DELETE SET NULL): the marker is dropped on insert, so it neither blocks a real drift flag nor makes triage
+-- pull in a document of the caller's choosing
+select tests.as_user('fin_editor');
+select public.flag_knowledge(tests.id('s1'), 'outdated', 'hand-made', 'data/orders-finance', null, null, null,
+  jsonb_build_object('schema_drift', jsonb_build_object('key', 'column:public.orders.amount', 'document_id', tests.id('doc_fin')), 'note', 'kept'));
 select tests.as_postgres();
+select tests.put('f_hand', (select id from public.flags where observation = 'hand-made'));
+select is((select evidence from public.flags where id = tests.id('f_hand')), '{"note": "kept"}'::jsonb,
+  'flag_knowledge() drops schema_drift from the evidence and keeps the rest');
+select is((select concept_id from public.flags where id = tests.id('f_hand')), tests.id('c_orders_fin'), 'the hand-made flag is on the concept');
+update public.flags set created_by = null where id = tests.id('f_hand');
 insert into public.flags (space_id, created_by, kind, concept_id, concept_path, observation, evidence)
-values (tests.id('s1'), tests.id('s_editor'), 'outdated', tests.id('c_orders_fin'), 'data/orders-finance', 'hand-made',
+values (tests.id('s1'), tests.id('s_editor'), 'outdated', tests.id('c_orders_fin'), 'data/orders-finance', 'hand-made too',
         '{"schema_drift": {"key": "column:public.orders.amount"}}');
+select is((select count(*)::int from public.flags where concept_id = tests.id('c_orders_fin') and evidence ? 'schema_drift'), 0,
+  'any insert with an author loses the marker');
 select tests.as_service();
 select is(public.kf_record_schema_drift(tests.id('src_schema'), tests.drift('c_orders_fin')), 1, 'user flags do not count for dedupe');
+select is((select count(*)::int from public.flags where concept_id = tests.id('c_orders_fin') and evidence ? 'schema_drift'), 1,
+  'the drift flag itself keeps the marker');
 
 -- audiences: the flag never shows schema details wider than the source
-select is((select audience from public.flags where concept_id = tests.id('c_orders_fin') and created_by is null),
+select is((select audience from public.flags where concept_id = tests.id('c_orders_fin') and evidence ? 'schema_drift'),
   array[tests.id('g_fin')], 'public source, finance concept: finance audience');
 select is(public.kf_record_schema_drift(tests.id('src_schema_eng'), tests.drift('c_orders_fin', 'column:public.orders.x')), 0,
   'restricted source and concept with no shared group: no flag');

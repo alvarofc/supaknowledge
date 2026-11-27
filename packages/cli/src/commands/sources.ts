@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { MAX_SCHEMAS, normaliseProjectRef, SCHEMA_NAME_RE } from "@supaknowledge/core";
 import { CliError, must, UUID_RE, type Ctx } from "../context.ts";
 import type { Runner } from "../program.ts";
 import { ago, statusColor, table, truncate } from "../render.ts";
@@ -69,6 +70,16 @@ export function registerSources(program: Command, run: Runner): void {
           if (opts.schemas) cfg.schemas = opts.schemas.split(",").map((s) => s.trim()).filter(Boolean);
           if (typeof cfg.project_ref !== "string" || !cfg.project_ref) {
             throw new CliError("a schema source needs the project to read", { exitCode: 2, hint: "kf sources add schema --name app-db --project-ref <ref>" });
+          }
+          // the same checks the connector makes at sync time, so a typo fails here instead of on the first sync
+          const ref = normaliseProjectRef(cfg.project_ref);
+          if (!ref) throw new CliError("--project-ref must be the 20-letter project ref or the project URL https://<ref>.supabase.co", { exitCode: 2 });
+          cfg.project_ref = ref;
+          if (cfg.schemas !== undefined) {
+            if (!Array.isArray(cfg.schemas)) throw new CliError("schemas must be a list of schema names", { exitCode: 2 });
+            const bad = cfg.schemas.find((s) => typeof s !== "string" || !SCHEMA_NAME_RE.test(s));
+            if (bad !== undefined) throw new CliError(`"${String(bad)}" is not a plain Postgres schema name`, { exitCode: 2, hint: "--schemas public,billing" });
+            if (new Set(cfg.schemas).size > MAX_SCHEMAS) throw new CliError(`at most ${MAX_SCHEMAS} schemas per source`, { exitCode: 2 });
           }
         }
         const sp = await ctx.space();

@@ -65,6 +65,16 @@ export interface SchemaSnapshot {
 
 /** Unquoted Postgres identifier (what `schemas` in the connector config accepts). */
 export const SCHEMA_NAME_RE = /^[A-Za-z_][A-Za-z0-9_$]{0,62}$/;
+/** At most this many schemas per source. */
+export const MAX_SCHEMAS = 20;
+
+/** A project ref, or a project URL (`https://<ref>.supabase.co`, a dashboard link), as the bare ref; null when it is neither. */
+export function normaliseProjectRef(v: string): string | null {
+  const s = v.trim();
+  if (/^[a-z]{20}$/.test(s)) return s;
+  const m = /^https:\/\/([a-z]{20})\.supabase\.co\/?$/.exec(s) ?? /^https:\/\/supabase\.com\/dashboard\/project\/([a-z]{20})(?:[/?#].*)?$/.exec(s);
+  return m ? m[1]! : null;
+}
 
 // ---------------------------------------------------------------------------------------------------------
 // the catalog query
@@ -156,56 +166,75 @@ function str(v: unknown, what: string): string {
   if (typeof v !== "string" || !v) throw new Error(`schema snapshot: ${what} must be a non-empty string`);
   return v;
 }
+/** Text that may be empty (function arguments); null reads as empty (pg_get_function_result() of a procedure). */
+function text(v: unknown, what: string): string {
+  if (v === null) return "";
+  if (typeof v !== "string") throw new Error(`schema snapshot: ${what} must be a string`);
+  return v;
+}
 function optStr(v: unknown): string | null {
   return typeof v === "string" && v !== "" ? v : null;
 }
-function arr(v: unknown): unknown[] {
-  return Array.isArray(v) ? v : [];
+function bool(v: unknown, what: string): boolean {
+  if (typeof v !== "boolean") throw new Error(`schema snapshot: ${what} must be a boolean`);
+  return v;
+}
+// Every list and flag the diff compares is required. Reading a missing one as empty (or false) would turn a
+// malformed or truncated response into "every table dropped" or "RLS disabled": the sync would delete the stored
+// documents and drift would flag every concept. The catalog query always returns all of them.
+function arr(v: unknown, what: string): unknown[] {
+  if (!Array.isArray(v)) throw new Error(`schema snapshot: ${what} must be an array`);
+  return v;
+}
+function oneOf<T extends string>(v: unknown, allowed: Set<T>, what: string): T {
+  if (typeof v !== "string" || !allowed.has(v as T)) throw new Error(`schema snapshot: ${what} must be one of ${[...allowed].join(", ")}`);
+  return v as T;
 }
 const byName = <T extends { name: string }>(a: T, b: T) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const KINDS = new Set<SchemaRelationKind>(["table", "view", "materialized_view", "foreign_table"]);
-const COMMANDS = new Set(["select", "insert", "update", "delete", "all"]);
+const COMMANDS = new Set<SchemaPolicy["command"]>(["select", "insert", "update", "delete", "all"]);
 
 /** Validate a snapshot (as returned by the catalog query, or stored earlier) and put it in canonical order. */
 export function parseSchemaSnapshot(raw: unknown): SchemaSnapshot {
   const root = obj(typeof raw === "string" ? JSON.parse(raw) : raw, "snapshot");
-  const tables: SchemaTable[] = arr(root.tables).map((t0, i) => {
+  const rawTables = arr(root.tables, "tables");
+  const rawFunctions = arr(root.functions, "functions");
+  const tables: SchemaTable[] = rawTables.map((t0, i) => {
     const t = obj(t0, `tables[${i}]`);
-    const kind = (typeof t.kind === "string" && KINDS.has(t.kind as SchemaRelationKind) ? t.kind : "table") as SchemaRelationKind;
+    const at = `tables[${i}]`;
     return {
-      schema: str(t.schema, `tables[${i}].schema`),
-      name: str(t.name, `tables[${i}].name`),
-      kind,
+      schema: str(t.schema, `${at}.schema`),
+      name: str(t.name, `${at}.name`),
+      kind: oneOf(t.kind, KINDS, `${at}.kind`),
       comment: optStr(t.comment),
-      rls_enabled: t.rls_enabled === true,
-      columns: arr(t.columns).map((c0, j) => {
-        const c = obj(c0, `tables[${i}].columns[${j}]`);
-        return { name: str(c.name, "column name"), type: str(c.type, "column type"), nullable: c.nullable !== false, default: optStr(c.default), comment: optStr(c.comment) };
+      rls_enabled: bool(t.rls_enabled, `${at}.rls_enabled`),
+      columns: arr(t.columns, `${at}.columns`).map((c0, j) => {
+        const c = obj(c0, `${at}.columns[${j}]`);
+        return { name: str(c.name, "column name"), type: str(c.type, "column type"), nullable: bool(c.nullable, "column nullable"), default: optStr(c.default), comment: optStr(c.comment) };
       }),
-      primary_key: arr(t.primary_key).filter((x): x is string => typeof x === "string"),
-      foreign_keys: arr(t.foreign_keys).map((f0) => {
+      primary_key: arr(t.primary_key, `${at}.primary_key`).map((x) => str(x, "primary key column")),
+      foreign_keys: arr(t.foreign_keys, `${at}.foreign_keys`).map((f0) => {
         const f = obj(f0, "foreign key");
         return { name: str(f.name, "foreign key name"), definition: str(f.definition, "foreign key definition") };
       }).sort(byName),
-      policies: arr(t.policies).map((p0) => {
+      policies: arr(t.policies, `${at}.policies`).map((p0) => {
         const p = obj(p0, "policy");
-        const command = typeof p.command === "string" && COMMANDS.has(p.command) ? p.command as SchemaPolicy["command"] : "all";
         return {
-          name: str(p.name, "policy name"), command, permissive: p.permissive !== false,
-          roles: arr(p.roles).filter((x): x is string => typeof x === "string").sort(cmp),
+          name: str(p.name, "policy name"), command: oneOf(p.command, COMMANDS, "policy command"), permissive: bool(p.permissive, "policy permissive"),
+          roles: arr(p.roles, "policy roles").map((x) => str(x, "policy role")).sort(cmp),
           using: optStr(p.using), check: optStr(p.check),
         };
       }).sort(byName),
       definition: optStr(t.definition),
     };
   }).sort((a, b) => cmp(a.schema, b.schema) || cmp(a.name, b.name));
-  const functions: SchemaFunction[] = arr(root.functions).map((f0, i) => {
+  const functions: SchemaFunction[] = rawFunctions.map((f0, i) => {
     const f = obj(f0, `functions[${i}]`);
     return {
       schema: str(f.schema, "function schema"), name: str(f.name, "function name"),
-      arguments: typeof f.arguments === "string" ? f.arguments : "", returns: typeof f.returns === "string" ? f.returns : "",
-      language: typeof f.language === "string" ? f.language : "", security_definer: f.security_definer === true, comment: optStr(f.comment),
+      arguments: text(f.arguments, "function arguments"), returns: text(f.returns, "function returns"),
+      language: str(f.language, "function language"), security_definer: bool(f.security_definer, "function security_definer"), comment: optStr(f.comment),
     };
   }).sort((a, b) => cmp(a.schema, b.schema) || cmp(a.name, b.name) || cmp(a.arguments, b.arguments));
   return { tables, functions };
@@ -308,11 +337,16 @@ export function renderSchemaDocuments(s: SchemaSnapshot): SchemaDocument[] {
 export type SchemaChange =
   | { kind: "table_added"; table: string }
   | { kind: "table_removed"; table: string; renamed_to: string | null }
+  | { kind: "table_kind_changed"; table: string; from: SchemaRelationKind; to: SchemaRelationKind }
   | { kind: "column_added"; table: string; column: string; type: string }
   | { kind: "column_removed"; table: string; column: string; type: string; renamed_to: string | null }
   | { kind: "column_type_changed"; table: string; column: string; from: string; to: string }
   | { kind: "access_changed"; table: string; rls: "enabled" | "disabled" | null; policies_added: string[]; policies_removed: string[]; policies_changed: string[] }
-  | { kind: "function_removed"; function: string; schema: string; name: string; replaced_by: string | null };
+  | { kind: "function_removed"; function: string; schema: string; name: string; replaced_by: string | null }
+  | {
+    kind: "function_changed"; function: string; schema: string; name: string;
+    returns: { from: string; to: string } | null; security: { from: "definer" | "invoker"; to: "definer" | "invoker" } | null;
+  };
 
 /** Pair removed and added items that share a signature, but only when the pairing is unambiguous. */
 function pairUnique<T>(removed: T[], added: T[], sig: (x: T) => string): Map<T, T> {
@@ -327,7 +361,9 @@ function pairUnique<T>(removed: T[], added: T[], sig: (x: T) => string): Map<T, 
 const policyKey = (p: SchemaPolicy) => JSON.stringify([p.command, p.permissive, p.roles, p.using, p.check]);
 
 /**
- * What changed between two snapshots. Likely renames are detected heuristically: a column dropped from a table
+ * What changed between two snapshots: tables and columns dropped, added or retyped, a table that became a view
+ * (or the other way round), RLS and policy changes, and functions dropped or whose return type or security
+ * (definer / invoker) changed. Likely renames are detected heuristically: a column dropped from a table
  * that also gained exactly one column of the same type (and no other dropped column has that type) is reported
  * as `renamed_to` that column; a dropped table whose columns (names and types) match exactly one new table of the
  * same kind in the same schema likewise.
@@ -349,6 +385,7 @@ export function diffSchemas(prev: SchemaSnapshot, next: SchemaSnapshot): SchemaC
     const old = before.get(qualified(t));
     if (!old) continue;
     const table = qualified(t);
+    if (old.kind !== t.kind) changes.push({ kind: "table_kind_changed", table, from: old.kind, to: t.kind });
     const oldCols = new Map(old.columns.map((c) => [c.name, c]));
     const newCols = new Map(t.columns.map((c) => [c.name, c]));
     const removed = old.columns.filter((c) => !newCols.has(c.name));
@@ -374,9 +411,16 @@ export function diffSchemas(prev: SchemaSnapshot, next: SchemaSnapshot): SchemaC
     }
   }
 
-  const nextFns = new Set(next.functions.map(functionSignature));
+  const nextFns = new Map(next.functions.map((f) => [functionSignature(f), f]));
+  const security = (f: SchemaFunction) => (f.security_definer ? "definer" as const : "invoker" as const);
   for (const f of prev.functions) {
-    if (nextFns.has(functionSignature(f))) continue;
+    const now = nextFns.get(functionSignature(f));
+    if (now) {
+      const returns = f.returns === now.returns ? null : { from: f.returns, to: now.returns };
+      const sec = f.security_definer === now.security_definer ? null : { from: security(f), to: security(now) };
+      if (returns || sec) changes.push({ kind: "function_changed", function: functionSignature(f), schema: f.schema, name: f.name, returns, security: sec });
+      continue;
+    }
     const same = next.functions.filter((g) => g.schema === f.schema && g.name === f.name && !prev.functions.some((p) => functionSignature(p) === functionSignature(g)));
     changes.push({ kind: "function_removed", function: functionSignature(f), schema: f.schema, name: f.name, replaced_by: same.length === 1 ? functionSignature(same[0]!) : null });
   }
@@ -393,12 +437,21 @@ export function describeChange(c: SchemaChange): string {
   switch (c.kind) {
     case "table_added": return `table ${c.table} added`;
     case "table_removed": return c.renamed_to ? `table ${c.table} probably renamed to ${c.renamed_to}` : `table ${c.table} dropped`;
+    case "table_kind_changed": return `${c.table} changed from a ${KIND_LABEL[c.from]} to a ${KIND_LABEL[c.to]}`;
     case "column_added": return `column ${c.table}.${c.column} (${c.type}) added`;
     case "column_removed": return c.renamed_to ? `column ${c.table}.${c.column} probably renamed to ${c.renamed_to}` : `column ${c.table}.${c.column} dropped`;
     case "column_type_changed": return `column ${c.table}.${c.column} changed type from ${c.from} to ${c.to}`;
     case "access_changed": return `access to ${c.table} changed`;
     case "function_removed": return c.replaced_by ? `function ${c.function} replaced by ${c.replaced_by}` : `function ${c.function} dropped`;
+    case "function_changed": return `function ${c.function} changed (${functionChangeParts(c).join("; ")})`;
   }
+}
+
+function functionChangeParts(c: Extract<SchemaChange, { kind: "function_changed" }>): string[] {
+  return [
+    c.returns ? `returns ${c.returns.to || "nothing"} instead of ${c.returns.from || "nothing"}` : null,
+    c.security ? `now runs as security ${c.security.to} instead of ${c.security.from}` : null,
+  ].filter((x): x is string => x !== null);
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -466,6 +519,14 @@ function flagFor(c: SchemaChange, body: string): Omit<DriftFlag, "concept_id" | 
           document: schemaDocumentId(schema),
         };
     }
+    case "table_kind_changed":
+      if (!mentionsTable(body, c.table)) return null;
+      return {
+        key: `table:${c.table}`,
+        observation: `${c.table} is now a ${KIND_LABEL[c.to]}, no longer a ${KIND_LABEL[c.from]}. This concept refers to it.`,
+        suggested_fix: `Check what this concept says about writing to, refreshing or access to ${c.table} against the ${KIND_LABEL[c.to]}.`,
+        document: tableDocumentId(c.table),
+      };
     case "column_removed": {
       if (!mentionsTable(body, c.table) || !mentionsIdentifier(body, c.column)) return null;
       return c.renamed_to
@@ -520,6 +581,16 @@ function flagFor(c: SchemaChange, body: string): Omit<DriftFlag, "concept_id" | 
           suggested_fix: `Remove or replace calls to ${c.name}.`,
           document: schemaDocumentId(c.schema),
         };
+    case "function_changed":
+      if (!mentionsIdentifier(body, `${c.schema}.${c.name}`) && !mentionsIdentifier(body, c.name)) return null;
+      return {
+        key: `function:${c.function}`,
+        observation: `Function ${c.function} changed: it ${functionChangeParts(c).join(", and ")}. This concept refers to ${c.name}.`,
+        suggested_fix: c.security
+          ? `Check what this concept says ${c.name} returns and which rows it can read now that it runs as security ${c.security.to}.`
+          : `Check what this concept says ${c.name} returns against ${c.returns!.to || "nothing"}.`,
+        document: schemaDocumentId(c.schema),
+      };
     default:
       return null;
   }
@@ -530,7 +601,7 @@ function flagFor(c: SchemaChange, body: string): Omit<DriftFlag, "concept_id" | 
  * renamed or retyped identifier, or to a table whose access rules changed. Column changes need the concept to
  * mention both the table and the column, so a generic column name (`id`, `status`) does not flag every concept.
  */
-export function driftFlags(changes: SchemaChange[], concepts: DriftConcept[], limit = 200): DriftFlag[] {
+export function driftFlags(changes: SchemaChange[], concepts: DriftConcept[], limit = Infinity): DriftFlag[] {
   const out: DriftFlag[] = [];
   const seen = new Set<string>();
   const candidates = concepts.filter((c) => c.kind === undefined || c.kind === "data_access").sort((a, b) => cmp(a.path, b.path));

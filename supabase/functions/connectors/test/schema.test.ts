@@ -2,8 +2,8 @@ import { assert, assertEquals, assertMatch, assertRejects, assertStringIncludes 
 import { sha256 } from "../../_shared/core/chunk.ts";
 import { runSync } from "../lib/engine.ts";
 import { normaliseProjectRef, schema } from "../lib/schema.ts";
-import { detectSchemaDrift, schemaChanges } from "../lib/schema-drift.ts";
-import { AuthError, ConfigError, type Cursor } from "../lib/types.ts";
+import { detectSchemaDrift, RECORD_BATCH, schemaChanges } from "../lib/schema-drift.ts";
+import { AuthError, ConfigError, type Cursor, UpstreamError } from "../lib/types.ts";
 import { collect, fakeFetch, lastCursor, makeCtx, MemoryStore, upserts } from "./helpers.ts";
 
 const REF = "abcdefghijklmnopqrst";
@@ -98,6 +98,12 @@ Deno.test("schema: engine marks documents of dropped tables deleted", async () =
   const r2 = await run(snap("amount"), r1.cursor);
   assertEquals(r2.deleted, 1);
   assertEquals(store.live(), ["schema:public", "table:public.orders"]);
+
+  // a 200 response missing part of the snapshot fails the run before anything is deleted
+  for (const partial of [{ functions: [] }, { tables: [] }, { ...snap("amount"), tables: [{ ...(snap("amount").tables[0] as Record<string, unknown>), columns: undefined }] }]) {
+    await assertRejects(() => run(partial, r2.cursor), UpstreamError, "must be an array");
+    assertEquals(store.live(), ["schema:public", "table:public.orders"], JSON.stringify(partial));
+  }
 });
 
 Deno.test("schema drift: a rename flags the data-access concepts that use the old column", async () => {
@@ -126,6 +132,18 @@ Deno.test("schema drift: a rename flags the data-access concepts that use the ol
   assertEquals(schemaChanges(cursor(snap("amount"), ["public"], "zzzzzzzzzzzzzzzzzzzz"), cursor(snap("amount_cents"))), []);
   const billing = { ...customers, schema: "billing", name: "invoices" };
   assertEquals(schemaChanges(cursor(snap("amount", [billing]), ["billing", "public"]), cursor(snap("amount"), ["public"])), []);
+
+  // past one batch: every flag is recorded, in batches, before the caller stores the new snapshot
+  const many = Array.from({ length: RECORD_BATCH + 50 }, (_, i) => ({ id: `c${i}`, path: `data/o${i}`, kind: "data_access", body: "sum(amount) from public.orders" }));
+  const batches: number[] = [];
+  const big = await detectSchemaDrift(cursor(snap("amount")), cursor(snap("amount_cents")), {
+    concepts: () => Promise.resolve(many),
+    record: (flags: unknown[]) => {
+      batches.push(flags.length);
+      return Promise.resolve(flags.length);
+    },
+  }, () => {});
+  assertEquals([big.flags.length, big.opened, batches], [RECORD_BATCH + 50, RECORD_BATCH + 50, [RECORD_BATCH, 50]]);
 
   // additions only: nothing recorded
   recorded.length = 0;
