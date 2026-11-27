@@ -13,9 +13,25 @@ import { EvalError, resetLive, runLiveEval } from "./live.ts";
 const RESULTS_DIR = join(fileURLToPath(new URL("..", import.meta.url)), "results");
 const USAGE = "usage: npm run eval [-- --offline] [--out <file>] [--no-review] [--agent scripted|model] [--reset]";
 
-function arg(args: string[], name: string): string | undefined {
-  const i = args.indexOf(name);
-  return i >= 0 ? args[i + 1] : undefined;
+const FLAGS = new Set(["--offline", "--no-review", "--reset", "--help", "-h"]);
+const VALUED = new Set(["--out", "--agent"]);
+
+/** Parse the options, `--out file` or `--out=file`. Anything unrecognised is an error, never silently ignored. */
+export function parseArgs(args: string[]): { flags: Set<string>; values: Map<string, string> } {
+  const flags = new Set<string>();
+  const values = new Map<string, string>();
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    const eq = a.indexOf("=");
+    const name = a.startsWith("--") && eq > 0 ? a.slice(0, eq) : a;
+    if (VALUED.has(name)) {
+      const v = name === a ? args[++i] : a.slice(eq + 1);
+      if (v === undefined || v === "" || (name === a && v.startsWith("--"))) throw new EvalError(`${name} needs a value\n${USAGE}`);
+      values.set(name, v);
+    } else if (FLAGS.has(a)) flags.add(a);
+    else throw new EvalError(`unknown option ${a}\n${USAGE}`);
+  }
+  return { flags, values };
 }
 
 export function curatorLine(r: EvalResults): string {
@@ -31,18 +47,19 @@ export function curatorLine(r: EvalResults): string {
   return `curator run ${r.curator.run_status}: ${ps.length} proposal(s), ${parts.join(", ")}${noChange ? `; ${noChange} draft(s) proposed no change` : ""}`;
 }
 
-async function main(args: string[]): Promise<void> {
-  if (args.includes("--help") || args.includes("-h")) {
+async function main(argv: string[]): Promise<void> {
+  const { flags, values } = parseArgs(argv);
+  if (flags.has("--help") || flags.has("-h")) {
     console.log(USAGE);
     return;
   }
-  const offline = args.includes("--offline");
-  if (args.includes("--reset")) {
+  const offline = flags.has("--offline");
+  if (flags.has("--reset")) {
     await resetLive();
     return;
   }
-  const review = !args.includes("--no-review");
-  const agent = arg(args, "--agent");
+  const review = !flags.has("--no-review");
+  const agent = values.get("--agent");
   if (agent && agent !== "scripted" && agent !== "model") throw new EvalError(`--agent must be scripted or model\n${USAGE}`);
 
   let results: EvalResults;
@@ -61,7 +78,7 @@ async function main(args: string[]): Promise<void> {
   console.log(results.curator.review);
   // npm runs workspace scripts in the workspace; INIT_CWD is where `npm run eval` was typed
   const cwd = process.env.INIT_CWD ?? process.cwd();
-  const outArg = arg(args, "--out");
+  const outArg = values.get("--out");
   const out = outArg ? resolve(cwd, outArg) : join(RESULTS_DIR, `${results.mode}.json`);
   writeResults(out, results);
   console.log(`results: ${relative(cwd, out) || out}`);

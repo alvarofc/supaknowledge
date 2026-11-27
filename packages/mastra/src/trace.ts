@@ -118,9 +118,15 @@ export function recordInput(trace: TraceRecorder, input: unknown): void {
   }
 }
 
-/** An MCP CallToolResult that reports a tool error; a client that returns it as a normal result still marks a failure. */
+/**
+ * An MCP CallToolResult that reports a tool error (`{ content: [...], isError: true }`); a client that returns it
+ * as a normal result still marks a failure. The `content` array is required, so a non-MCP tool whose own result
+ * has an `isError` field is not taken for a failed call.
+ */
 function mcpError(value: unknown): boolean {
-  return !!value && typeof value === "object" && !Array.isArray(value) && (value as { isError?: unknown }).isError === true;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const v = value as { isError?: unknown; content?: unknown };
+  return v.isError === true && Array.isArray(v.content);
 }
 
 function toolOutput(output: unknown): { value: unknown; isError: boolean } {
@@ -131,9 +137,24 @@ function toolOutput(output: unknown): { value: unknown; isError: boolean } {
   return { value: output, isError: mcpError(output) };
 }
 
-/** Record one Mastra step (assistant text, tool calls with results or errors). */
-export function recordStep(trace: TraceRecorder, step: StepLike): void {
-  if (typeof step.text === "string" && step.text.trim()) trace.assistant(step.text);
+/** One tool call of a Mastra step, normalised over the step shapes Mastra produces. */
+export interface StepToolCall {
+  id: string;
+  name: string;
+  input: unknown;
+  /** the result (unwrapped from `{ type, value }`), the error text, or null when there is no result */
+  output: unknown;
+  isError: boolean;
+  /** a call without a result: suspended for approval, or the run stopped before executing it */
+  noResult?: true;
+}
+
+/**
+ * The tool calls of one Mastra step, with their results or errors, from either step shape: `content` parts
+ * (`tool-call` / `tool-result` / `tool-error`) or `toolCalls` / `toolResults` payloads.
+ */
+export function stepToolCalls(step: StepLike): StepToolCall[] {
+  const out: StepToolCall[] = [];
   const content = Array.isArray(step.content) ? (step.content as AnyRecord[]) : null;
   const calls = new Map<string, { name: string; input: unknown }>();
   if (content?.some((p) => p?.type === "tool-call" || p?.type === "tool-result" || p?.type === "tool-error")) {
@@ -143,14 +164,8 @@ export function recordStep(trace: TraceRecorder, step: StepLike): void {
       const id = String(p.toolCallId);
       const call = calls.get(id);
       calls.delete(id);
-      const out = p.type === "tool-error" ? { value: errorText(p.error), isError: true } : toolOutput(p.output ?? p.result);
-      trace.tool({
-        name: String(p.toolName ?? call?.name ?? "tool"),
-        input: p.input ?? call?.input,
-        output: out.value,
-        isError: out.isError || p.isError === true,
-        metadata: { tool_call_id: id },
-      });
+      const res = p.type === "tool-error" ? { value: errorText(p.error), isError: true } : toolOutput(p.output ?? p.result);
+      out.push({ id, name: String(p.toolName ?? call?.name ?? "tool"), input: p.input ?? call?.input, output: res.value, isError: res.isError || p.isError === true });
     }
   } else {
     for (const c of step.toolCalls ?? []) {
@@ -162,11 +177,20 @@ export function recordStep(trace: TraceRecorder, step: StepLike): void {
       const id = String(p.toolCallId);
       const call = calls.get(id);
       calls.delete(id);
-      trace.tool({ name: String(p.toolName ?? call?.name), input: p.args ?? call?.input, output: p.result, isError: p.isError === true || mcpError(p.result), metadata: { tool_call_id: id } });
+      out.push({ id, name: String(p.toolName ?? call?.name), input: p.args ?? call?.input, output: p.result, isError: p.isError === true || mcpError(p.result) });
     }
   }
-  // calls without a result: suspended for approval, or the run stopped before executing them
-  for (const [id, c] of calls) trace.tool({ name: c.name, input: c.input, output: null, metadata: { tool_call_id: id, no_result: true } });
+  for (const [id, c] of calls) out.push({ id, name: c.name, input: c.input, output: null, isError: false, noResult: true });
+  return out;
+}
+
+/** Record one Mastra step (assistant text, tool calls with results or errors). */
+export function recordStep(trace: TraceRecorder, step: StepLike): void {
+  if (typeof step.text === "string" && step.text.trim()) trace.assistant(step.text);
+  for (const c of stepToolCalls(step)) {
+    if (c.noResult) trace.tool({ name: c.name, input: c.input, output: null, metadata: { tool_call_id: c.id, no_result: true } });
+    else trace.tool({ name: c.name, input: c.input, output: c.output, isError: c.isError, metadata: { tool_call_id: c.id } });
+  }
 }
 
 /**

@@ -12,7 +12,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { ModelChainEntry } from "@supaknowledge/core";
 import { agentModelFromEnv } from "@supaknowledge/example-revenue-report/agent";
 import { sleep } from "@supaknowledge/example-revenue-report/lib";
-import { traceRun, withSupaknowledge } from "@supaknowledge/mastra";
+import { type StepLike, stepToolCalls, traceRun, withSupaknowledge } from "@supaknowledge/mastra";
 import { Supaknowledge, type TraceRecorder } from "@supaknowledge/sdk";
 import { z } from "zod";
 import { type CuratorSummary, type EvalResults, summarize, TaskLog, type TaskRun } from "./harness.ts";
@@ -153,18 +153,12 @@ function modelAgent(kf: Supaknowledge, model: ModelChainEntry[]): Agent {
   return new Agent(withSupaknowledge({ id: "eval-agent", name: "Eval agent", instructions: INSTRUCTIONS, model, tools }, kf));
 }
 
-type Part = { type?: string; toolName?: string; input?: unknown; args?: unknown; output?: { type?: string; value?: unknown } | unknown; error?: unknown };
-
-function recordParts(log: TaskLog, content: unknown[] | undefined): void {
-  for (const p of (content ?? []) as Part[]) {
-    if (p.type !== "tool-result" && p.type !== "tool-error") continue;
-    const name = String(p.toolName);
-    const out = p.output as { type?: string; value?: unknown } | undefined;
-    const wrapped = !!out && typeof out === "object" && "type" in out && "value" in out;
-    const value = p.type === "tool-error" ? String((p.error as Error)?.message ?? p.error) : wrapped ? out!.value : p.output;
-    const isError = p.type === "tool-error" || (wrapped && String(out!.type).startsWith("error")) || (!!value && typeof value === "object" && (value as { isError?: unknown }).isError === true);
-    log.tool(name, p.input ?? p.args, value, isError);
-    if (name.endsWith("flag_knowledge") && !isError) log.agentFlags++;
+/** The step's tool calls into the task log (both Mastra step shapes; see stepToolCalls). */
+function recordStepCalls(log: TaskLog, step: StepLike): void {
+  for (const c of stepToolCalls(step)) {
+    if (c.noResult) continue;
+    log.tool(c.name, c.input, c.output, c.isError);
+    if (c.name.endsWith("flag_knowledge") && !c.isError) log.agentFlags++;
   }
 }
 
@@ -268,9 +262,9 @@ async function modelTask(kf: Supaknowledge, model: ModelChainEntry[], task: Eval
   const log = new TaskLog();
   const agent = modelAgent(kf, model);
   const run = traceRun(kf, { name: task.title, externalId: `${tag}-${phase}-${task.id}`, metadata: { eval_phase: phase, task: task.id }, input: task.prompt, flushIntervalMs: 0 });
-  const onStepFinish = (step: { content?: unknown[] }) => {
+  const onStepFinish = (step: StepLike) => {
     run.options.onStepFinish(step as never);
-    recordParts(log, step.content);
+    recordStepCalls(log, step);
   };
   try {
     const result = await agent.generate(task.prompt, { ...run.options, onStepFinish, maxSteps: 12 });
@@ -328,22 +322,29 @@ export async function resetLive(say: (l: string) => void = console.log): Promise
   const admin = createClient(URL, SECRET_KEY, noSession);
   const workspaces = must(await admin.from("workspaces").select("id").like("slug", `${WORKSPACE_PREFIX}%`), "list workspaces") as { id: string }[];
   const ids = workspaces.map((w) => w.id);
+  const failed: string[] = [];
+  const remove = async (id: string): Promise<boolean> => {
+    const { error } = await admin.auth.admin.deleteUser(id);
+    if (error) failed.push(`${id}: ${error.message}`);
+    return !error;
+  };
   if (ids.length) {
     const agents = must(await admin.from("agents").select("id").in("workspace_id", ids), "list agents") as { id: string }[];
-    for (const a of agents) await admin.auth.admin.deleteUser(a.id);
+    for (const a of agents) await remove(a.id);
     must(await admin.from("workspaces").delete().in("id", ids), "delete workspaces");
   }
-  let people = 0;
+  // collect every eval user first: deleting while paging shifts later users onto pages already read
+  const evalUsers: string[] = [];
   for (let page = 1; ; page++) {
     const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
     if (error) throw new EvalError(`list users: ${error.message}`);
-    for (const u of data.users) {
-      if (u.email?.endsWith(`@${EMAIL_DOMAIN}`)) {
-        await admin.auth.admin.deleteUser(u.id);
-        people++;
-      }
-    }
+    for (const u of data.users) if (u.email?.endsWith(`@${EMAIL_DOMAIN}`)) evalUsers.push(u.id);
     if (data.users.length < 1000) break;
+  }
+  let people = 0;
+  for (const id of evalUsers) if (await remove(id)) people++;
+  if (failed.length) {
+    throw new EvalError(`removed ${ids.length} eval workspace(s) and ${people} eval user(s); ${failed.length} user(s) could not be deleted:\n${failed.join("\n")}`);
   }
   say(`removed ${ids.length} eval workspace(s) and ${people} eval user(s)`);
 }

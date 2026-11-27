@@ -603,12 +603,14 @@ describe("TraceRecorder.mcpTool", () => {
     trace.mcpTool({ server: "supabase", name: "execute_sql", input: { query: "select email from users" }, result: { content: [{ type: "text", text: '[{"email":"bob@example.com"}]' }] } });
     trace.mcpTool({ server: "supabase", name: "list_tables", input: { schemas: ["public"] }, result: { content: [{ type: "text", text: "orders, users" }] } });
     trace.mcpTool({ server: "supabase", name: "apply_migration", input: { name: "x", query: "create table t()" }, error: new Error("network down") });
+    trace.mcpTool({ server: "supabase", name: "execute_sql", input: { query: "select 1" }, result: { content: [{ type: "text", text: "[]" }] }, error: null });
     await trace.end();
     assert.deepEqual(events.map((e) => [e.tool_name, e.is_error, e.tool_output]), [
       ["mcp__supabase__execute_sql", true, 'ERROR:  42703: column "revenue_usd" does not exist'],
       ["mcp__supabase__execute_sql", false, { omitted: "row data" }],
       ["mcp__supabase__list_tables", false, "orders, users"],
       ["mcp__supabase__apply_migration", true, "network down"],
+      ["mcp__supabase__execute_sql", false, { omitted: "row data" }],
     ]);
     assert.doesNotMatch(JSON.stringify(events), /bob@example\.com/);
   });

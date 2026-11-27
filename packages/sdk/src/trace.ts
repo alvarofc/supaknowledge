@@ -48,7 +48,7 @@ export interface McpToolEvent {
   input?: unknown;
   /** the MCP CallToolResult (`{ content, isError }`), or whatever your MCP client returned */
   result?: unknown;
-  /** the error, when the call threw instead of returning a result */
+  /** the error, when the call threw instead of returning a result (null or undefined: no error) */
   error?: unknown;
   metadata?: Record<string, unknown>;
 }
@@ -132,8 +132,9 @@ export class TraceRecorder {
    * `column "x" does not exist` into flags.
    */
   mcpTool(t: McpToolEvent): this {
-    const failed = t.error !== undefined || (!!t.result && typeof t.result === "object" && (t.result as { isError?: unknown }).isError === true);
-    const output = t.error !== undefined
+    // `error: null` means no error (like Python's `error=None`)
+    const failed = t.error != null || (!!t.result && typeof t.result === "object" && (t.result as { isError?: unknown }).isError === true);
+    const output = t.error != null
       ? (t.error instanceof Error ? t.error.message : t.error)
       : failed || !SQL_RESULT_TOOLS.has(t.name)
         ? mcpText(t.result)

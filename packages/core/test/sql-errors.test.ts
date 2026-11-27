@@ -61,7 +61,7 @@ test("Postgres errors: codes, conditions and identifiers from the shapes clients
   assert.equal(parsePgError("column t.revenue_usd does not exist")!.identifiers.column, "t.revenue_usd");
   assert.equal(parsePgError('column "net" of relation "orders" does not exist')!.identifiers.relation, "orders");
   assert.equal(parsePgError("function public.arr_at(date) does not exist")!.identifiers.function, "public.arr_at(date)");
-  assert.deepEqual(parsePgError('invalid input value for enum order_status: "complete"')!.identifiers, { type: "order_status", value: "complete" });
+  assert.deepEqual(parsePgError('invalid input value for enum order_status: "complete"')!.identifiers, { type: "order_status" });
   assert.equal(parsePgError('schema "billing" does not exist')!.condition, "invalid_schema_name");
 
   const syntax = parsePgError('ERROR:  42601: syntax error at or near "form"')!;
@@ -82,6 +82,106 @@ test("error text never keeps row values", () => {
   assert.match(parsePgError('ERROR:  22P02: invalid input syntax for type integer: "12abc"')!.message, /integer: "\?"/);
 });
 
+test("matched errors keep their whole line, whatever comes before them", () => {
+  const e = parsePgError('{"error":{"name":"Error","message":"Failed to run sql query: ERROR:  42703: column \\"revenue_usd\\" does not exist\\nLINE 1: select revenue_usd from orders\\n ^"}}')!;
+  assert.equal(e.message, 'column "revenue_usd" does not exist');
+  assert.equal(parsePgError('some preamble\nERROR:  42P01: relation "billing.subs" does not exist\nLINE 1: x')!.message, 'relation "billing.subs" does not exist');
+  assert.equal(parsePgError({ message: "permission denied for table invoices", code: "42501" })!.message, "permission denied for table invoices");
+});
+
+test("rejected input values never reach the message, detail, hint or identifiers", () => {
+  const en = parsePgError('ERROR:  22P02: invalid input value for enum sub_status: "bob@example.com"\nLINE 1: select * from s where status = \'bob@example.com\'')!;
+  assert.equal(en.condition, "invalid_enum_value");
+  assert.equal(en.message, 'invalid input value for enum sub_status: "?"');
+  assert.deepEqual(en.identifiers, { type: "sub_status" });
+  assert.doesNotMatch(JSON.stringify(en), /bob/);
+
+  const cases: [string, string][] = [
+    ['ERROR:  22P02: malformed array literal: "{secret"', 'malformed array literal: "?"'],
+    ['ERROR:  22008: date/time field value out of range: "2026-13-45 secret"', 'date/time field value out of range: "?"'],
+    ['ERROR:  22003: value "99999999999" is out of range for type integer', 'value "?" is out of range for type integer'],
+    ['ERROR:  42601: syntax error at or near "\'secret\'"', 'syntax error at or near "?"'],
+    ['ERROR:  42601: syntax error at or near "4111111111111111"', 'syntax error at or near "?"'],
+    ['ERROR:  42601: unterminated quoted string at or near "\'abc "def"', 'unterminated quoted string at or near "?"'],
+    ['ERROR:  22023: invalid value for parameter "TimeZone": "secret/zone"', 'invalid value for parameter "TimeZone": "?"'],
+    ['ERROR:  42601: trailing junk after numeric literal at or near "0x1G"', 'trailing junk after numeric literal at or near "?"'],
+    ["ERROR:  42601: unterminated quoted string at or near \"'abc; rollback;\"", 'unterminated quoted string at or near "?"'],
+    ['ERROR:  22P02: some new message: "secret"', 'some new message: "?"'],
+  ];
+  for (const [text, message] of cases) assert.equal(parsePgError(text)!.message, message, text);
+  // identifiers and keywords stay
+  assert.equal(parsePgError('ERROR:  42601: syntax error at or near "form"')!.message, 'syntax error at or near "form"');
+  assert.equal(parsePgError('ERROR:  42601: syntax error at or near ")"')!.message, 'syntax error at or near ")"');
+  assert.equal(parsePgError('ERROR:  42703: column "revenue_usd" does not exist')!.message, 'column "revenue_usd" does not exist');
+
+  const json = parsePgError('ERROR:  22P02: invalid input syntax for type json\nDETAIL:  Token "secret" is invalid.')!;
+  assert.equal(json.detail, 'Token "?" is invalid.');
+  assert.equal(parsePgError('ERROR:  22P02: invalid input syntax for type json\nDETAIL:  Token ""secret" is invalid.')!.detail, 'Token "?" is invalid.');
+  const part = parsePgError('ERROR:  23514: no partition of relation "events" found for row\nDETAIL:  Partition key of the failing row contains (day) = (2026-11-27).')!;
+  assert.equal(part.detail, "Partition key of the failing row contains (?).");
+});
+
+test("enum errors become flags about the enum type, without the rejected value", () => {
+  const t = trace([
+    { seq: 0, role: "tool", tool_name: "mcp__supaknowledge__read_concept", tool_input: { path: "data/subscriptions" }, tool_output: "sub_status is one of live, paused." },
+    { seq: 1, role: "tool", tool_name: "run_sql", tool_input: { sql: "select count(*) from subs where status = 'alice@example.com'" }, tool_output: 'ERROR:  22P02: invalid input value for enum sub_status: "alice@example.com"', is_error: true },
+  ]);
+  const [f] = sqlErrorFlags(t);
+  assert.equal(f!.query, "enum sub_status");
+  assert.equal(f!.concept_path, "data/subscriptions");
+  assert.doesNotMatch(JSON.stringify(f), /alice/);
+
+  // the concept that gave the agent the label is found by the label, which still never reaches the flag
+  const byLabel = sqlErrorFlags(trace([
+    { seq: 0, role: "tool", tool_name: "read_concept", tool_input: { path: "data/subs" }, tool_output: "Status is `trial`, `active` or `cancelled`." },
+    { seq: 1, role: "tool", tool_name: "execute_sql", tool_input: { query: "select 1 from subs where status = 'active'" }, tool_output: { content: [{ type: "text", text: 'ERROR:  22P02: invalid input value for enum billing.subscription_status: "active"' }], isError: true } },
+  ]))[0]!;
+  assert.equal(byLabel.concept_path, "data/subs");
+  assert.match(byLabel.observation, /which mentions the rejected value\./);
+  assert.doesNotMatch(JSON.stringify(byLabel), /active/);
+});
+
+test("ingest sanitising: content of a failed SQL event keeps only the redacted error", () => {
+  // OTLP: the error is only in the span's status message, which becomes `content`
+  const otlp = sanitizeToolEvent({
+    role: "tool", tool_name: "execute_sql", tool_input: { query: "insert into users (email) values ('bob@example.com')" }, tool_output: null, is_error: true,
+    content: 'ERROR:  23505: duplicate key value violates unique constraint "users_email_key"\nDETAIL:  Key (email)=(bob@example.com) already exists.',
+  });
+  assert.doesNotMatch(JSON.stringify(otlp), /bob@example\.com/);
+  assert.equal(otlp.content, 'duplicate key value violates unique constraint "users_email_key"');
+  assert.deepEqual(otlp.tool_output, { error: otlp.content, sqlstate: "23505", detail: "Key (email)=(?) already exists." });
+
+  const unknown = sanitizeToolEvent({ role: "tool", tool_name: "execute_sql", tool_input: "select 1", tool_output: "boom", content: "boom: secret", is_error: true });
+  assert.equal(unknown.content, "SQL error (not a recognised Postgres error; text omitted)");
+  const ok = sanitizeToolEvent({ role: "tool", tool_name: "execute_sql", tool_input: "select 1", tool_output: [{ email: "bob@example.com" }], content: '[{"email":"bob@example.com"}]' });
+  assert.equal(ok.content, null);
+  assert.equal("content" in sanitizeToolEvent({ role: "tool", tool_name: "execute_sql", tool_input: "select 1", tool_output: [] }), false);
+});
+
+test("recovery is the next call that did not fail, by the same test as the failure", () => {
+  const t = trace([
+    { seq: 0, role: "tool", tool_name: "run_sql", tool_input: { sql: "select a from t" }, tool_output: 'ERROR:  42703: column "a" does not exist' },
+    { seq: 1, role: "tool", tool_name: "run_sql", tool_input: { sql: "select b from t" }, tool_output: 'ERROR:  42703: column "b" does not exist' },
+    { seq: 2, role: "tool", tool_name: "run_sql", tool_input: { sql: "select c from t" }, tool_output: '{"error":"column \\"c\\" does not exist"}' },
+    { seq: 3, role: "tool", tool_name: "run_sql", tool_input: { sql: "select d from t" }, tool_output: [{ d: 1 }] },
+  ]);
+  const [f] = sqlErrorFlags(t);
+  assert.deepEqual(f!.evidence.seqs, [0, 3]);
+  assert.equal(f!.evidence.recovery_sql, "select d from t");
+});
+
+test("a skill loaded by bare name is cited by the path load_skill returned", () => {
+  const skillOut = (path: string) => ({ content: [{ type: "text", text: `# Skill: report\npath: ${path} | revision: 2\ndescription: x\n---\nUse revenue_usd.` }] });
+  const flagsFor = (out: unknown, name = "report") => sqlErrorFlags(trace([
+    { seq: 0, role: "tool", tool_name: "mcp__supaknowledge__load_skill", tool_input: { name }, tool_output: out },
+    { seq: 1, role: "tool", tool_name: "execute_sql", tool_input: { query: "select revenue_usd from orders" }, tool_output: 'ERROR:  42703: column "revenue_usd" does not exist', is_error: true },
+  ]));
+  assert.equal(flagsFor(skillOut("skills/finance/report"))[0]!.concept_path, "skills/finance/report");
+  assert.equal(flagsFor(JSON.stringify(skillOut("skills/finance/report")))[0]!.concept_path, "skills/finance/report");
+  assert.equal(flagsFor("Use revenue_usd.")[0]!.concept_path, null, "no path in the output and a bare name: no guess");
+  assert.equal(flagsFor("Use revenue_usd.", "skills/report")[0]!.concept_path, "skills/report");
+});
+
 test("SQL redaction keeps the statement's shape and drops every value", () => {
   assert.equal(
     redactSql("select region, sum(revenue_usd) from orders o -- the November close\nwhere o.email = 'bob@example.com' and amount > 42.5 and day between '2026-11-01' and '2026-11-30' limit 10"),
@@ -98,6 +198,12 @@ test("SQL redaction keeps the statement's shape and drops every value", () => {
   assert.equal(redactSql("update t set token = $secret$my-secret-token$secret$ where id = $1"), "update t set token = '?' where id = $1");
   assert.equal(redactSql("do $$ begin perform 'x'; end $$"), "do $$ begin perform '?'; end $$");
   assert.equal(redactSql("select 1e10, x::numeric(10,2) from t"), "select ?, x::numeric(?,?) from t");
+  // Postgres 16 numeric literals are consumed whole
+  assert.equal(redactSql("select 0xDEADBEEF, 0o755, 0B1010, 123_45_6789, 250_000.5, 1_0e1_0 from t"), "select ?, ?, ?, ?, ?, ? from t");
+  assert.equal(redactSql("select 123abc"), "select ?");
+  // nested block comments
+  assert.equal(redactSql("select a /* outer /* inner */ secret-555 */ from t"), "select a   from t");
+  assert.equal(redactSql("select a /* never /* closed */ secret"), "select a");
   assert.ok(redactSql("select 1 " + "x ".repeat(5000), 100).length <= 101);
 });
 
@@ -140,6 +246,7 @@ test("ingest sanitising: Supabase MCP SQL events lose literals and rows; MCP isE
   assert.equal(sanitizeToolEvent(user), user);
   assert.equal(isMcpErrorResult('{"isError":true,"content":[]}'), true);
   assert.equal(isMcpErrorResult({ isError: false }), false);
+  assert.equal(isMcpErrorResult({ isError: true, reason: "domain result" }), false, "only an MCP result (with content) counts");
 });
 
 function trace(events: Trace["events"], over: Partial<Trace> = {}): Trace {
@@ -216,7 +323,7 @@ test("verbatim errors from the local stack's Postgres (psql, VERBOSITY verbose)"
     ["ERROR:  42703: column kf_eval_t.revenue_usd does not exist", "42703", "undefined_column", { column: "kf_eval_t.revenue_usd" }],
     ['ERROR:  42703: column "nope" of relation "kf_eval_t" does not exist', "42703", "undefined_column", { column: "nope", relation: "kf_eval_t" }],
     ['ERROR:  42P01: relation "public.subscriptions_nope" does not exist', "42P01", "undefined_table", { relation: "public.subscriptions_nope" }],
-    ['ERROR:  22P02: invalid input value for enum kf_status: "active"', "22P02", "invalid_enum_value", { type: "kf_status", value: "active" }],
+    ['ERROR:  22P02: invalid input value for enum kf_status: "active"', "22P02", "invalid_enum_value", { type: "kf_status" }],
     ["ERROR:  42883: function arr_at(timestamp with time zone) does not exist\nHINT:  No function matches the given name and argument types. You might need to add explicit type casts.", "42883", "undefined_function", { function: "arr_at(timestamp with time zone)" }],
     ["ERROR:  42501: permission denied for table users\nHINT:  Grant the required privileges to the current role with: GRANT SELECT ON auth.users TO anon;", "42501", "insufficient_privilege", { relation: "users" }],
   ];

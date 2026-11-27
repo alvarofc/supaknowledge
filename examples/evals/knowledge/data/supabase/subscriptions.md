@@ -22,7 +22,7 @@ customer subscription in `public.subscriptions`.[^app-schema-doc]
 |---|---|---|
 | `account_id` | text | Salesforce account id. |
 | `plan` | text | `Platform` or `Insights`. |
-| `status` | enum | `trial`, `active` or `cancelled`.[^app-schema-doc] |
+| `status` | `subscription_status` (enum) | `trial`, `active` or `cancelled`.[^app-schema-doc] |
 | `started_at` | timestamptz | When the subscription started. |
 
 ## Example: active subscriptions per plan
