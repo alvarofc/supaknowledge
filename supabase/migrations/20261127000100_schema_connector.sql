@@ -26,9 +26,10 @@ create trigger flags_strip_schema_drift before insert on public.flags
 update public.flags set evidence = evidence - 'schema_drift'
  where created_by is not null and jsonb_typeof(evidence) = 'object' and evidence ? 'schema_drift';
 
--- one live drift flag per concept and changed identifier. Only system flags (no author) count.
+-- one live drift flag per concept, schema source and changed identifier: two sources are two databases, each with
+-- its own audience and documents, so drift in one never hides drift in the other. Only system flags (no author) count.
 create unique index if not exists flags_schema_drift_live
-  on public.flags (concept_id, (evidence #>> '{schema_drift,key}'))
+  on public.flags (concept_id, (evidence #>> '{schema_drift,source_id}'), (evidence #>> '{schema_drift,key}'))
   where created_by is null and status in ('open', 'in_proposal') and evidence ? 'schema_drift';
 
 -- p_flags: [{ concept_id, key, observation, suggested_fix?, kind?, document?, change? }] as computed by
@@ -82,7 +83,10 @@ begin
       continue when cardinality(v_audience) = 0;
     end if;
 
-    -- the cited schema document must belong to this source
+    -- The cited schema document, when this source still has it. A document of another source is never cited. A
+    -- deleted one is not either: it describes the schema before the change (a schema that lost its last object has
+    -- no document left). Without one the flag still opens, with a null document_id; the observation and the
+    -- structured change carry the drift.
     select d.id into v_doc from public.source_documents d
      where d.source_id = s.id and d.external_id = f ->> 'document' and d.deleted_at is null;
 

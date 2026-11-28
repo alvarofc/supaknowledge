@@ -6,10 +6,10 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { importBundle, lintConcept, parsePgError } from "@supaknowledge/core";
-import { renderTable, writeResults } from "../src/harness.ts";
+import { isLoopbackUrl, renderTable, writeResults } from "../src/harness.ts";
 import { curatorLine, parseArgs } from "../src/cli.ts";
 import { evalBundle, OFFLINE_NOTE, runOfflineEval } from "../src/offline.ts";
-import { mentionsAmount, mentionsCount, SUBSCRIPTIONS_PATH, TASKS } from "../src/tasks.ts";
+import { linesNaming, mentionsAmount, mentionsCount, SUBSCRIPTIONS_PATH, TASKS } from "../src/tasks.ts";
 import { ACTIVE_SUBSCRIPTIONS, executeSql, listTables, resultRows } from "../src/worlds.ts";
 
 test("the eval bundle (revenue-report + the eval's concepts) is valid OKF", () => {
@@ -113,4 +113,32 @@ test("eval options: both --name value and --name=value, unknown options rejected
   assert.throws(() => parseArgs(["--outt", "x"]), /unknown option --outt/);
   assert.throws(() => parseArgs(["--out"]), /--out needs a value/);
   assert.throws(() => parseArgs(["--out", "--offline"]), /--out needs a value/);
+});
+
+test("the simulated app database refuses predicates it does not model", () => {
+  const filtered = executeSql("select count(*) as active from billing.subscriptions where status = 'live' and plan = 'Insights'");
+  assert.equal(filtered.isError, true, "a plan filter would otherwise get the overall total");
+  assert.equal(parsePgError(filtered.content[0]!.text)!.code, "0A000");
+  const aliased = executeSql("select s.plan, count(*) as active from billing.subscriptions s where (s.status = 'live') group by s.plan");
+  assert.equal(resultRows(aliased).reduce((n, r) => n + Number(r.active), 0), ACTIVE_SUBSCRIPTIONS);
+  assert.equal(executeSql("select count(*) from billing.subscriptions where plan = 'live'").isError, true, "'live' outside a status filter");
+});
+
+test("revenue by region: each amount must be on its region's line", () => {
+  const task = TASKS.find((t) => t.id === "revenue-by-region")!;
+  const table = (rows: [string, string][]) => `| Region | Revenue |\n|---|---|\n${rows.map(([r, v]) => `| ${r} | ${v} |`).join("\n")}`;
+  assert.equal(task.check(table([["NA", "$2,140,000"], ["EMEA", "$1,310,000"], ["APAC", "$640,000"], ["LATAM", "$210,000"]])), true);
+  assert.equal(task.check(table([["NA", "$1,310,000"], ["EMEA", "$2,140,000"], ["APAC", "$640,000"], ["LATAM", "$210,000"]])), false, "amounts swapped");
+  assert.deepEqual(linesNaming("EMEA 1\nNA 2", "NA"), ["NA 2"]);
+});
+
+test("the curator summary accounts for every proposal status", () => {
+  const p = (status: string, extra: Partial<{ auto_applied: boolean; escalation: boolean }> = {}) => ({ title: "t", risk: "low", status, auto_applied: false, escalation: false, paths: [], ...extra });
+  const line = curatorLine({ curator: { run_status: "succeeded", stats: {}, review: "", proposals: [p("applied", { auto_applied: true }), p("applied"), p("pending"), p("conflicted"), p("rejected"), p("rejected")] } } as never);
+  assert.match(line, /6 proposal\(s\), 1 auto-applied by policy, 1 approved in review, 1 pending, 0 escalations pending, 1 conflicted, 2 rejected/);
+});
+
+test("live evals only run against this machine unless opted in", () => {
+  for (const u of ["http://127.0.0.1:54321", "http://localhost:54321", "http://[::1]:54321", "http://kong.localhost"]) assert.equal(isLoopbackUrl(u), true, u);
+  for (const u of ["https://abc.supabase.co", "http://127.0.0.1.evil.example", "not a url"]) assert.equal(isLoopbackUrl(u), false, u);
 });

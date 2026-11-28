@@ -8,6 +8,7 @@ import {
   parsePgError,
   redactSql,
   sanitizeToolEvent,
+  sqlOfInput,
   sqlToolCall,
   summarizeSqlResult,
   supabaseMcpTool,
@@ -106,7 +107,6 @@ test("rejected input values never reach the message, detail, hint or identifiers
     ['ERROR:  22023: invalid value for parameter "TimeZone": "secret/zone"', 'invalid value for parameter "TimeZone": "?"'],
     ['ERROR:  42601: trailing junk after numeric literal at or near "0x1G"', 'trailing junk after numeric literal at or near "?"'],
     ["ERROR:  42601: unterminated quoted string at or near \"'abc; rollback;\"", 'unterminated quoted string at or near "?"'],
-    ['ERROR:  22P02: some new message: "secret"', 'some new message: "?"'],
   ];
   for (const [text, message] of cases) assert.equal(parsePgError(text)!.message, message, text);
   // identifiers and keywords stay
@@ -119,6 +119,37 @@ test("rejected input values never reach the message, detail, hint or identifiers
   assert.equal(parsePgError('ERROR:  22P02: invalid input syntax for type json\nDETAIL:  Token ""secret" is invalid.')!.detail, 'Token "?" is invalid.');
   const part = parsePgError('ERROR:  23514: no partition of relation "events" found for row\nDETAIL:  Partition key of the failing row contains (day) = (2026-11-27).')!;
   assert.equal(part.detail, "Partition key of the failing row contains (?).");
+});
+
+test("error text Postgres did not write fails closed: SQLSTATE and condition stay, the text goes", () => {
+  // RAISE EXCEPTION (P0001) carries whatever the function author put in it, detail and hint included
+  const raised = parsePgError('ERROR:  P0001: customer bob@example.com has balance 4200\nDETAIL:  card 4111111111111111\nHINT:  call +1 555 0100')!;
+  assert.deepEqual([raised.code, raised.condition, raised.knowledge], ["P0001", "other", false]);
+  assert.equal(raised.message, "Postgres error P0001 (raise_exception) (message text omitted)");
+  assert.equal(raised.detail, undefined);
+  assert.equal(raised.hint, undefined);
+  // the same through PostgREST's shape, and an ASSERT
+  const rest = parsePgError({ code: "P0001", message: "secret value 42", details: "row secret", hint: "secret hint" })!;
+  assert.doesNotMatch(JSON.stringify(rest), /secret/);
+  assert.doesNotMatch(JSON.stringify(parsePgError("ERROR:  P0004: assertion failed for alice@example.com")), /alice/);
+  // a RAISE imitating a known message is not trusted: the SQLSTATE disagrees, so no identifiers and no flag
+  const fake = parsePgError('ERROR:  P0001: column "alice@example.com" does not exist')!;
+  assert.deepEqual([fake.condition, fake.knowledge, fake.identifiers], ["other", false, {}]);
+  assert.doesNotMatch(JSON.stringify(fake), /alice/);
+  // a message, detail or hint in a form this parser does not know
+  const unknown = parsePgError('ERROR:  22P02: some new message: "secret"\nDETAIL:  more secret text')!;
+  assert.equal(unknown.message, "Postgres error 22P02 (invalid_text_representation) (message text omitted)");
+  assert.equal(unknown.detail, undefined);
+  const col = parsePgError('ERROR:  42703: column "x" does not exist; also secret\nDETAIL:  secret detail\nHINT:  secret hint')!;
+  assert.equal(col.message, 'column "x" does not exist', "only the matched part of the line");
+  assert.deepEqual([col.detail, col.hint], [undefined, undefined]);
+  // known built-in hints and details stay
+  const hinted = parsePgError('ERROR:  42703: column "revenue_usd" does not exist\nHINT:  Perhaps you meant to reference the column "orders.revenue_usd_net".')!;
+  assert.equal(hinted.hint, 'Perhaps you meant to reference the column "orders.revenue_usd_net".');
+  // and none of it reaches a stored trace event
+  const ev = sanitizeToolEvent({ role: "tool", tool_name: "execute_sql", tool_input: { query: "select f()" }, tool_output: 'ERROR:  P0001: secret bob@example.com', content: "ERROR:  P0001: secret bob@example.com", is_error: true });
+  assert.doesNotMatch(JSON.stringify(ev), /secret|bob/);
+  assert.deepEqual(ev.tool_output, { error: "Postgres error P0001 (raise_exception) (message text omitted)", sqlstate: "P0001" });
 });
 
 test("enum errors become flags about the enum type, without the rejected value", () => {
@@ -168,6 +199,14 @@ test("recovery is the next call that did not fail, by the same test as the failu
   const [f] = sqlErrorFlags(t);
   assert.deepEqual(f!.evidence.seqs, [0, 3]);
   assert.equal(f!.evidence.recovery_sql, "select d from t");
+});
+
+test("recovery is a call of the same tool on the same MCP server", () => {
+  const fail = { seq: 0, role: "tool" as const, tool_name: "mcp__prod__execute_sql", tool_input: { query: "select a from t" }, tool_output: 'ERROR:  42703: column "a" does not exist', is_error: true };
+  const other = { seq: 1, role: "tool" as const, tool_name: "mcp__staging__execute_sql", tool_input: { query: "select b from t" }, tool_output: [{ b: 1 }] };
+  const same = { seq: 2, role: "tool" as const, tool_name: "mcp__prod__execute_sql", tool_input: { query: "select c from t" }, tool_output: [{ c: 1 }] };
+  assert.equal(sqlErrorFlags(trace([fail, other]))[0]!.evidence.recovery_sql, undefined, "another server is not a recovery");
+  assert.deepEqual(sqlErrorFlags(trace([fail, other, same]))[0]!.evidence.seqs, [0, 2]);
 });
 
 test("a skill loaded by bare name is cited by the path load_skill returned", () => {
@@ -334,4 +373,17 @@ test("verbatim errors from the local stack's Postgres (psql, VERBOSITY verbose)"
   const dup = parsePgError('ERROR:  23505: duplicate key value violates unique constraint "kf_eval_u_email_key"\nDETAIL:  Key (email)=(bob@example.com) already exists.')!;
   assert.deepEqual([dup.code, dup.condition, dup.knowledge, dup.detail], ["23505", "other", false, "Key (email)=(?) already exists."]);
   assert.equal(parsePgError({ error: "deadlock detected", sqlstate: "40P01" })!.code, "40P01", "the stored shape keeps its SQLSTATE");
+});
+
+test("SQL input is recognised after leading comments, and SHOW counts", () => {
+  assert.equal(sqlOfInput("-- monthly report\nselect 1"), "-- monthly report\nselect 1");
+  assert.equal(sqlOfInput({ sql: "/* outer /* nested */ still */ \n  with x as (select 1) select * from x" }) !== null, true);
+  assert.equal(sqlOfInput({ query: "show search_path" }), "show search_path");
+  assert.equal(sqlOfInput("-- just a comment"), null);
+  assert.equal(sqlOfInput("/* unterminated select 1"), null);
+  assert.equal(sqlOfInput("-- note\nplease select the rows"), null);
+  const [f] = sqlErrorFlags(trace([
+    { seq: 0, role: "tool", tool_name: "run_sql", tool_input: { sql: "-- revenue\nselect revenue_usd from orders" }, tool_output: 'ERROR:  42703: column "revenue_usd" does not exist', is_error: true },
+  ]));
+  assert.equal(f!.evidence.sql, "select revenue_usd from orders");
 });

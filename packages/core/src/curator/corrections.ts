@@ -298,13 +298,13 @@ export function sqlErrorFlags(trace: Trace, max = MAX_SQL_FLAGS_PER_TRACE): NewS
     if (seen.has(key)) continue;
     seen.add(key);
 
-    // the recovery: the next successful call of the same tool
+    // the recovery: the next successful call of the same tool on the same MCP server
     let recovery: TraceEvent | null = null;
     for (let j = i + 1; j < events.length; j++) {
       const r = events[j]!;
       if (r.role !== "tool" || failedCall(r)) continue;
       const rc = sqlToolCall(r);
-      if (rc && rc.tool === call.tool && rc.sql) {
+      if (rc && rc.tool === call.tool && rc.server === call.server && rc.sql) {
         recovery = r;
         break;
       }
