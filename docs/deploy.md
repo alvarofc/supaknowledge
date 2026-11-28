@@ -376,7 +376,10 @@ Every night at 03:43 UTC the cron job `kf-demo-reset` deletes visitor flags, tra
 since the demo was enabled that were not applied, visitor memberships and the anonymous visitor users. Sessions open
 at that moment end; visitors choose **Try the demo** again. After you change the bundle, re-import it with
 `npx kf demo reset --bundle examples/revenue-report/knowledge`. `npx kf demo status` shows the limits, the number of
-visitors and the last reset; `npx kf demo disable` resets the demo and closes it.
+visitors and the last reset; `npx kf demo disable` resets the demo and closes it. It leaves auto-apply off: turn it
+back on under **Settings → Curator** if you want it. To stop accepting anonymous sessions as well, set `KF_DEMO=` (empty)
+or `KF_DEMO=false` in the `--env-file` and run `kf deploy` again (removing the line keeps the project's value), set
+`KF_DEMO=false` on Studio, and turn off anonymous sign-ins in Supabase Auth.
 
 ## Updating
 

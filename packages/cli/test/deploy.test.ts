@@ -308,6 +308,26 @@ describe("kf deploy", () => {
     assert.ok((await posted(sha(PROJECT_URL))).names.includes("KF_PUBLIC_URL"));
   });
 
+  it("an empty KF_DEMO in --env-file turns a demo that is on off; other empty settings are skipped", async () => {
+    const posted = async (secrets: string[]) => {
+      const { h, dir } = setup({ secrets });
+      const envFile = join(h.dir, "hosted.env");
+      writeFileSync(envFile, "KF_DEMO=\nKF_LLM_FAST_MODEL=\n");
+      const r = await h.run("deploy", "--project-ref", REF, "--dir", dir, "--env-file", envFile);
+      assert.equal(r.code, 0, r.stderr);
+      const body = h.calls.find((c) => c.method === "POST" && c.url.endsWith("/secrets"))!.body as { name: string; value: string }[];
+      return { values: Object.fromEntries(body.map((x) => [x.name, x.value])), out: r.stdout + r.stderr };
+    };
+    const on = await posted(["KF_DEMO"]);
+    assert.equal(on.values.KF_DEMO, "false");
+    assert.match(on.out, /KF_DEMO is empty in hosted\.env: setting KF_DEMO=false/);
+    assert.match(on.out, /empty in hosted\.env \(not uploaded\): KF_LLM_FAST_MODEL\n/);
+    assert.equal("KF_LLM_FAST_MODEL" in on.values, false);
+    const off = await posted([]);
+    assert.equal("KF_DEMO" in off.values, false, "nothing to turn off on a project without KF_DEMO");
+    assert.match(off.out, /not uploaded\): KF_DEMO, KF_LLM_FAST_MODEL/);
+  });
+
   it("reports a kept custom KF_PUBLIC_URL without running the check, and never substitutes the default", async () => {
     const sha = (v: string) => createHash("sha256").update(v).digest("hex");
     const digests = { KF_PUBLIC_URL: sha("https://kb.example.com") };
