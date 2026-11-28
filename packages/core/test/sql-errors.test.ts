@@ -8,6 +8,7 @@ import {
   parsePgError,
   redactSql,
   sanitizeToolEvent,
+  sqlOfInput,
   sqlToolCall,
   summarizeSqlResult,
   supabaseMcpTool,
@@ -372,4 +373,17 @@ test("verbatim errors from the local stack's Postgres (psql, VERBOSITY verbose)"
   const dup = parsePgError('ERROR:  23505: duplicate key value violates unique constraint "kf_eval_u_email_key"\nDETAIL:  Key (email)=(bob@example.com) already exists.')!;
   assert.deepEqual([dup.code, dup.condition, dup.knowledge, dup.detail], ["23505", "other", false, "Key (email)=(?) already exists."]);
   assert.equal(parsePgError({ error: "deadlock detected", sqlstate: "40P01" })!.code, "40P01", "the stored shape keeps its SQLSTATE");
+});
+
+test("SQL input is recognised after leading comments, and SHOW counts", () => {
+  assert.equal(sqlOfInput("-- monthly report\nselect 1"), "-- monthly report\nselect 1");
+  assert.equal(sqlOfInput({ sql: "/* outer /* nested */ still */ \n  with x as (select 1) select * from x" }) !== null, true);
+  assert.equal(sqlOfInput({ query: "show search_path" }), "show search_path");
+  assert.equal(sqlOfInput("-- just a comment"), null);
+  assert.equal(sqlOfInput("/* unterminated select 1"), null);
+  assert.equal(sqlOfInput("-- note\nplease select the rows"), null);
+  const [f] = sqlErrorFlags(trace([
+    { seq: 0, role: "tool", tool_name: "run_sql", tool_input: { sql: "-- revenue\nselect revenue_usd from orders" }, tool_output: 'ERROR:  42703: column "revenue_usd" does not exist', is_error: true },
+  ]));
+  assert.equal(f!.evidence.sql, "select revenue_usd from orders");
 });

@@ -51,16 +51,45 @@ export function knowledgeTool(name: unknown): McpToolName | null {
   return splitToolName(name, ["read_concept", "load_skill", "search_knowledge"]);
 }
 
-const SQL_START = /^\s*(?:\(\s*)*(?:with|select|insert|update|delete|merge|create|alter|drop|grant|revoke|truncate|explain|copy|do|call|comment|begin|set|values|table)\b/i;
+const SQL_START = /^\s*(?:\(\s*)*(?:with|select|insert|update|delete|merge|create|alter|drop|grant|revoke|truncate|explain|copy|do|call|comment|begin|set|reset|show|values|table|analyze|vacuum|refresh|reindex|lock)\b/i;
+
+/** The text after any leading whitespace and comments (`-- ...` lines, nested `/* ... *\/` blocks). */
+function skipLeadingComments(sql: string): string {
+  let i = 0;
+  for (;;) {
+    while (i < sql.length && /\s/.test(sql[i]!)) i++;
+    if (sql.startsWith("--", i)) {
+      const j = sql.indexOf("\n", i);
+      if (j < 0) return "";
+      i = j + 1;
+    } else if (sql.startsWith("/*", i)) {
+      let depth = 1;
+      let j = i + 2;
+      while (j < sql.length && depth > 0) {
+        const pair = sql.slice(j, j + 2);
+        if (pair === "/*" || pair === "*/") {
+          depth += pair === "/*" ? 1 : -1;
+          j += 2;
+        } else j++;
+      }
+      if (depth > 0) return "";
+      i = j;
+    } else return sql.slice(i);
+  }
+}
+
+function isSql(text: string): boolean {
+  return SQL_START.test(skipLeadingComments(text));
+}
 
 /** The SQL text of a tool input: `query` (Supabase MCP), `sql`, or the input itself when it is SQL text. */
 export function sqlOfInput(input: unknown): string | null {
-  if (typeof input === "string") return SQL_START.test(input) ? input : null;
+  if (typeof input === "string") return isSql(input) ? input : null;
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const o = input as Record<string, unknown>;
   for (const k of ["query", "sql", "statement"]) {
     const v = o[k];
-    if (typeof v === "string" && SQL_START.test(v)) return v;
+    if (typeof v === "string" && isSql(v)) return v;
   }
   return null;
 }
