@@ -273,7 +273,7 @@ Wherever you deploy, configure Supabase Auth for Studio's URL. In the Supabase d
 npm ci
 export VITE_SUPABASE_URL=https://<project-ref>.supabase.co
 export VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
-npm run build:cloudflare -w @supaknowledge/studio     # NITRO_PRESET=cloudflare_module vite build
+npm run build:cloudflare -w @supaknowledge/studio     # vite build with Nitro's cloudflare_module preset
 npm run deploy:cloudflare -w @supaknowledge/studio    # wrangler deploy --config .output/server/wrangler.json
 ```
 
@@ -283,6 +283,10 @@ npm run deploy:cloudflare -w @supaknowledge/studio    # wrangler deploy --config
   `apps/studio/wrangler.jsonc` or in the dashboard (**Workers & Pages → supaknowledge-studio → Settings → Variables
   and Secrets**). With `nodejs_compat` and a compatibility date from 2025-04-01 on, Workers expose them as
   `process.env`, which is where Studio reads them.
+- The [Ask](#ask) variables (`KF_LLM_*`, `KF_ASK_*`, `AI_GATEWAY_API_KEY`, `OPENROUTER_API_KEY`) are runtime values
+  too. Put API keys (`KF_LLM_API_KEY` and the gateway keys) in Worker secrets (`npx wrangler secret put
+  KF_LLM_API_KEY` in `apps/studio`, or **Secrets** in the dashboard), never in the committed `vars` block.
+- `wrangler` is a devDependency of Studio, so the deploy uses the version in `package-lock.json`.
 - `wrangler deploy` signs in through the browser, or reads `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in CI.
 - With Git-connected builds (Workers Builds), keep the root directory at the repository root (Studio needs the
   workspace package `@supaknowledge/core`), use `npm run build:cloudflare -w @supaknowledge/studio` as the build

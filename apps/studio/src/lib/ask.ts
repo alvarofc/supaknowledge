@@ -265,14 +265,19 @@ export function flagShare(
   conceptPath: string | null,
   audienceOf: ReadonlyMap<string, readonly string[]>,
   traceAudienceNow: readonly string[] = [],
+  /** concepts earlier answers of the conversation used: this answer may repeat them without a tool call */
+  earlier: readonly string[] = [],
 ): { answer: boolean; concepts: string[] } {
-  const all = [...concepts];
-  const open = all.filter((p) => (audienceOf.get(p) ?? []).length === 0);
+  // a path without an audience row (not readable, renamed or deleted since) fails closed: its audience is unknown
+  const known = concepts.filter((p) => audienceOf.has(p));
+  const open = known.filter((p) => (audienceOf.get(p) ?? []).length === 0);
+  const all = [...new Set([...concepts, ...earlier])];
+  if (all.some((p) => !audienceOf.has(p))) return { answer: false, concepts: open };
   const needed = traceAudience(all.map((p) => audienceOf.get(p) ?? []), traceAudienceNow);
-  if (needed !== null && needed.length === 0) return { answer: true, concepts: all };
+  if (needed !== null && needed.length === 0) return { answer: true, concepts: known };
   const flagAudience = conceptPath ? (audienceOf.get(conceptPath) ?? []) : [];
   const safe = needed !== null && flagAudience.length > 0 && flagAudience.every((g) => needed.includes(g));
-  return safe ? { answer: true, concepts: all } : { answer: false, concepts: open };
+  return safe ? { answer: true, concepts: known } : { answer: false, concepts: open };
 }
 
 /** Split a fetch body into NDJSON events as it arrives (keeps a partial last line for the next chunk). */

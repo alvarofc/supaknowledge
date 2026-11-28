@@ -228,6 +228,19 @@ test("McpClient reports a missing function and JSON-RPC errors", async () => {
   await assert.rejects(() => missing.listTools(), (e: unknown) => e instanceof McpError && e.status === 404 && /not available/.test(e.message));
   const rpc = new McpClient({ endpoint: "http://sb/mcp", space: "a/b", accessToken: "t", fetch: async () => sse({ jsonrpc: "2.0", id: 1, error: { code: -32602, message: "bad args" } }) });
   await assert.rejects(() => rpc.callTool("x", {}), /bad args/);
+  // a JSON-RPC error object on a non-2xx response
+  const objErr = new McpClient({ endpoint: "http://sb/mcp", space: "a/b", accessToken: "t", fetch: async () => new Response('{"jsonrpc":"2.0","id":1,"error":{"code":-32001,"message":"space not found"}}', { status: 400 }) });
+  await assert.rejects(() => objErr.listTools(), (e: unknown) => e instanceof McpError && /space not found/.test(e.message) && !/object Object/.test(e.message));
+  // a slow server is reported as slow, not as missing
+  const slow = new McpClient({
+    endpoint: "http://sb/mcp",
+    space: "a/b",
+    accessToken: "t",
+    timeoutMs: 20,
+    fetch: (_url, init) =>
+      new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject((init.signal as AbortSignal).reason as Error))),
+  });
+  await assert.rejects(() => slow.listTools(), (e: unknown) => e instanceof McpError && /did not answer/.test(e.message));
 });
 
 // --- rate limit --------------------------------------------------------------------------------------------
@@ -487,4 +500,9 @@ test("flagShare: a restricted answer is attached only to a flag its readers coul
   assert.equal(flagShare(["finance/board-pack"], "finance/forecast", aud).answer, false);
   // an earlier turn restricted the trace to a group the flag's readers are not all in
   assert.equal(flagShare(["metrics/arr"], null, aud, ["finance"]).answer, false);
+  // a path with no audience row (not readable, deleted or made up) fails closed and is not listed
+  assert.deepEqual(flagShare(["metrics/arr", "hr/salaries"], null, aud), { answer: false, concepts: ["metrics/arr"] });
+  // an earlier answer of the conversation read the board pack: this one may repeat it, even with no trace
+  assert.deepEqual(flagShare(["metrics/arr"], null, aud, [], ["finance/board-pack"]), { answer: false, concepts: ["metrics/arr"] });
+  assert.equal(flagShare(["metrics/arr"], "finance/board-pack", aud, [], ["finance/board-pack"]).answer, true);
 });

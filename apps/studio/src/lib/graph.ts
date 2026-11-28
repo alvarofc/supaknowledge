@@ -95,8 +95,9 @@ export function buildGraph(data: GraphData, f: GraphFilters): { nodes: GraphNode
   const edges: GraphEdge[] = [];
   const seen = new Set<string>();
   const add = (source: string, target: string, kind: GraphEdge["kind"]) => {
-    // links are directional in the data but drawn undirected: a <-> b is one edge
-    const key = source < target ? `${source}|${target}` : `${target}|${source}`;
+    // links are directional in the data but drawn undirected: a <-> b is one edge of each kind (a link and a
+    // citation between the same concepts are both drawn)
+    const key = `${kind}|${source < target ? `${source}|${target}` : `${target}|${source}`}`;
     if (source === target || seen.has(key)) return;
     seen.add(key);
     edges.push({ source, target, kind });

@@ -31,6 +31,10 @@ test("initials and name lists", () => {
   assert.equal(initials(""), "?");
   assert.equal(initials("Eli (engineer)"), "E");
   assert.equal(initials("Fiona Reyes (finance lead)"), "FR");
+  // combining marks stay with their letter
+  assert.equal(initials("अनिल कुमार"), "अकु");
+  assert.equal(initials("E\u0301mile Zola"), "ÉZ");
+  assert.equal(initials("Jose\u0301 Pe\u0301rez"), "JP");
   assert.equal(nameList(["Ana"]), "Ana");
   assert.equal(nameList(["Ana", "Bob"]), "Ana and Bob");
   assert.equal(nameList(["Ana", "Bob", "Cleo"]), "Ana, Bob and Cleo");

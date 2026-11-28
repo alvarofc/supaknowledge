@@ -87,7 +87,8 @@ export class TraceClient {
   async append(traceId: string, events: TraceEvent[], set: { audience?: string[]; name?: string } = {}): Promise<void> {
     await this.send("PATCH", `/${encodeURIComponent(traceId)}`, {
       events,
-      ...(set.audience !== undefined ? { audience: set.audience } : {}),
+      // an empty audience means everyone in the space: never send one, it could only widen the trace
+      ...(set.audience?.length ? { audience: set.audience } : {}),
       ...(set.name !== undefined ? { name: set.name } : {}),
     });
   }

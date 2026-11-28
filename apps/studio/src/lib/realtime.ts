@@ -84,6 +84,11 @@ function open(topic: string, opts: ChannelOptions, s: Shared) {
     }
     channel.subscribe((state) => {
       s.status = state === "SUBSCRIBED" ? "live" : state === "CLOSED" || state === "CHANNEL_ERROR" || state === "TIMED_OUT" ? "offline" : "connecting";
+      // offline, the last presence may name people who have left since: show nobody until the next sync
+      if (s.status === "offline" && Object.keys(s.presence).length) {
+        s.presence = {};
+        for (const l of s.listeners) l.onPresence?.(s.presence);
+      }
       for (const l of s.listeners) l.onStatus?.(s.status);
       const payload = current(s);
       if (state === "SUBSCRIBED" && payload) void channel.track(payload);

@@ -198,7 +198,7 @@ export function ForceGraph({
                 const on = lit ? lit.has(e.source) && lit.has(e.target) : true;
                 return (
                   <line
-                    key={`${e.source}-${e.target}`}
+                    key={`${e.kind}-${e.source}-${e.target}`}
                     x1={a.x}
                     y1={a.y}
                     x2={b.x}

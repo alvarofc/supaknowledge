@@ -54,6 +54,9 @@ test("buildGraph draws every concept, collapses a <-> b into one edge and keeps 
   assert.equal(g.edges.filter((e) => e.kind === "link").length, 2);
   assert.equal(g.edges.filter((e) => e.kind === "cites").length, 3, "doc, trace and the concept citation; the unreadable ref is dropped");
   assert.equal(g.nodes.find((n) => n.id === "a")?.degree, 3);
+  // a concept that links to and cites the same concept keeps both edges
+  const both = buildGraph({ ...data, citations: [...data.citations, { concept: "a", ref_kind: "concept", ref: "b" }] }, {});
+  assert.deepEqual(both.edges.filter((e) => [e.source, e.target].sort().join() === "a,b").map((e) => e.kind).sort(), ["cites", "link"]);
 });
 
 test("buildGraph filters concepts and drops what no longer connects", () => {

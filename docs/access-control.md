@@ -136,6 +136,11 @@ to the workspace). The curator's triage clusters signals one audience at a time,
 replaced by a fixed code when the model's context held material the flag's readers cannot see; see
 [the curator](curator.md#the-invariant-everything-a-model-saw-is-evidence).
 
+Curator activity is shown to editors and up as counts across every audience: a run's `stats` (flags, traces,
+clusters, proposals, escalations) and the live progress events on `curator:<space id>`, which carry curator row ids,
+counts and timings, never titles, paths, topics or evidence text. A proposal id resolves to a title only through
+the proposals policy above.
+
 ## The escalation guard
 
 Publishing material from a restricted audience into a wider one is an **escalation**:

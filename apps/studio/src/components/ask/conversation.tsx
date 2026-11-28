@@ -9,7 +9,7 @@ import { Callout, SectionLabel } from "@/components/ui/card";
 import { cn } from "@/components/ui/cn";
 import { Textarea } from "@/components/ui/form";
 import { Link } from "@/components/ui/link";
-import { ASK_LIMITS, STOPPED, splitNdjson } from "@/lib/ask";
+import { ASK_LIMITS, STOPPED, splitNdjson, usedConcepts } from "@/lib/ask";
 import type { AskMessage, AskToolCall, AskTraceState, ConceptUse, UsedConcept } from "@/lib/ask";
 
 interface Turn {
@@ -30,8 +30,13 @@ interface Turn {
 
 const USE_LABEL: Record<ConceptUse, string> = { read: "Read", loaded: "Loaded", found: "Search result" };
 
+/** A v4 UUID. crypto.randomUUID() exists only in secure contexts (https, localhost); getRandomValues() everywhere. */
 function newId(): string {
-  return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
 /**
@@ -47,6 +52,16 @@ function history(turns: Turn[], question: string): AskMessage[] {
   }
   out.push({ role: "user", content: question });
   return out;
+}
+
+/** Concepts the answers before `id` used, whatever happened to their traces. */
+function earlierConcepts(turns: Turn[], id: string): string[] {
+  const out = new Set<string>();
+  for (const t of turns) {
+    if (t.id === id) break;
+    for (const c of usedConcepts(t.calls)) out.add(c.path);
+  }
+  return [...out];
 }
 
 export function AskConversation({ workspace, space, base, model }: { workspace: string; space: string; base: string; model: string }) {
@@ -197,6 +212,7 @@ export function AskConversation({ workspace, space, base, model }: { workspace: 
           question={flagTurn.question}
           answer={flagTurn.answer}
           concepts={flagTurn.concepts}
+          earlierConcepts={earlierConcepts(turns, flagTurn.id)}
           traceId={flagTurn.trace?.status === "recorded" ? flagTurn.trace.traceId : null}
         />
       ) : null}

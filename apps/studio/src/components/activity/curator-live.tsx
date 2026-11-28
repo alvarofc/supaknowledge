@@ -53,6 +53,8 @@ export function CuratorLive({ spaceId, base, runs, canRun }: { spaceId: string; 
   const replayActive = Boolean(active);
   // events already shown, across rejoins: a replay repeats the ones received live
   const seen = useRef(new Set<string>());
+  // proposal titles as this viewer's RLS returns them; it lives as long as this component (one viewer, one space)
+  const [titles] = useState(() => new Map<string, string | null>());
 
   useEffect(() => {
     const replaySince = replayStart(replayCreatedAt ? { createdAt: replayCreatedAt, finishedAt: replayFinishedAt, active: replayActive } : null, Date.now());
@@ -111,7 +113,7 @@ export function CuratorLive({ spaceId, base, runs, canRun }: { spaceId: string; 
               {g.rows.length ? (
                 <ul className="mt-1 ml-[7px] flex flex-col gap-1 border-l border-line pl-4">
                   {g.rows.map((r) => (
-                    <Row key={r.key} row={r} base={base} />
+                    <Row key={r.key} row={r} base={base} titles={titles} />
                   ))}
                 </ul>
               ) : null}
@@ -140,7 +142,7 @@ const ROW_ICON: Record<RowKind, { icon: typeof Check; className: string }> = {
   applied: { icon: Zap, className: "size-3.5 text-ok" },
 };
 
-function Row({ row, base }: { row: TimelineRow; base: string }) {
+function Row({ row, base, titles }: { row: TimelineRow; base: string; titles: Map<string, string | null> }) {
   const { icon: Icon, className } = ROW_ICON[row.kind];
   return (
     <li className="flex items-start gap-2 text-sm">
@@ -148,17 +150,15 @@ function Row({ row, base }: { row: TimelineRow; base: string }) {
         <Icon className={className} />
       </span>
       <span className={cn("min-w-0 flex-1", row.kind === "pending" ? "text-fg" : "text-muted")}>
-        {row.kind === "proposal" && row.proposalId ? <ProposalTitle id={row.proposalId} base={base} /> : row.text}
+        {row.kind === "proposal" && row.proposalId ? <ProposalTitle id={row.proposalId} base={base} titles={titles} /> : row.text}
       </span>
       {row.detail ? <span className="shrink-0 text-xs text-subtle tabular-nums">{row.detail}</span> : null}
     </li>
   );
 }
 
-const titles = new Map<string, string | null>();
-
 /** The proposal's title, read as the viewer: a proposal they cannot see (restricted evidence) stays unnamed. */
-function ProposalTitle({ id, base }: { id: string; base: string }) {
+function ProposalTitle({ id, base, titles }: { id: string; base: string; titles: Map<string, string | null> }) {
   const [title, setTitle] = useState<string | null | undefined>(titles.get(id));
   useEffect(() => {
     if (titles.has(id)) return;
@@ -172,7 +172,7 @@ function ProposalTitle({ id, base }: { id: string; base: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, titles]);
   if (title === undefined) return <>Proposal created</>;
   if (title === null) return <>Created a proposal you can&apos;t open: it involves knowledge outside your groups</>;
   return (

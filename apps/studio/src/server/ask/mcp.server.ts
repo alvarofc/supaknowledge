@@ -54,6 +54,15 @@ export function parseRpcBody(text: string, contentType: string): Record<string, 
   return out;
 }
 
+/** The message in an error body: `{ error: "..." }`, `{ message: "..." }` or JSON-RPC `{ error: { message } }`. */
+function errorText(body: unknown): string | null {
+  if (!body || typeof body !== "object") return null;
+  const { error, message } = body as { error?: unknown; message?: unknown };
+  if (typeof error === "string") return error;
+  if (error && typeof error === "object" && typeof (error as { message?: unknown }).message === "string") return (error as { message: string }).message;
+  return typeof message === "string" ? message : null;
+}
+
 export interface McpClientOptions {
   /** `<project>/functions/v1/mcp` */
   endpoint: string;
@@ -113,6 +122,7 @@ export class McpClient {
     const f = this.o.fetch ?? fetch;
     const timeout = AbortSignal.timeout(this.o.timeoutMs ?? 30_000);
     let res: Response;
+    let text: string;
     try {
       res = await f(this.url, {
         method: "POST",
@@ -126,16 +136,19 @@ export class McpClient {
         body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
+      // reading the body can time out too (a streamed response that stalls)
+      text = await res.text();
     } catch (e) {
       if (signal?.aborted) throw e;
+      if (timeout.aborted || (e as Error)?.name === "TimeoutError") {
+        throw new McpError(`The mcp function did not answer ${method} within ${Math.round((this.o.timeoutMs ?? 30_000) / 1000)} s.`, 0);
+      }
       throw new McpError(`Could not reach the mcp function (${(e as Error)?.message ?? e}). Is it deployed, or is \`supabase functions serve\` running?`, 0);
     }
-    const text = await res.text();
     if (!res.ok) {
       let msg = text.slice(0, 300);
       try {
-        const j = JSON.parse(text) as { error?: unknown; message?: unknown };
-        msg = String(j.error ?? j.message ?? msg);
+        msg = errorText(JSON.parse(text)) ?? msg;
       } catch {
         /* keep the raw text */
       }

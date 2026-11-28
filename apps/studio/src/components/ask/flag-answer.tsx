@@ -29,6 +29,7 @@ export function FlagAnswerDialog({
   question,
   answer,
   concepts,
+  earlierConcepts,
   traceId,
 }: {
   open: boolean;
@@ -39,6 +40,7 @@ export function FlagAnswerDialog({
   question: string;
   answer: string;
   concepts: UsedConcept[];
+  earlierConcepts: string[];
   traceId: string | null;
 }) {
   const toast = useToast();
@@ -68,6 +70,7 @@ export function FlagAnswerDialog({
           question,
           answer,
           concepts: concepts.map((c) => c.path),
+          earlierConcepts,
           traceId,
         },
       });
