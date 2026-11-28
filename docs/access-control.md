@@ -6,7 +6,7 @@ JWT. Edge Functions do not re-implement permissions; they call the database as t
 and the CLI only hide buttons.
 
 The model was designed in [DESIGN.md §5a](DESIGN.md#5a-access-control-supabase-auth--rls) and is pinned down by
-926 pgTAP tests ([below](#tests)).
+931 pgTAP tests ([below](#tests)).
 
 ## Principals
 
@@ -327,7 +327,7 @@ material; every test file runs inside a transaction that is rolled back.
 | `13_pr1_db_followups.test.sql` | 8 | `search_sources(p_source)` filtering before the limit without widening visibility, concept paths without empty or `.` segments |
 | `14_pr5_followups.test.sql` | 12 | `p_source` finding a source's documents outside the space-wide candidate sets (text, vector, hybrid), proposal path validation |
 | `15_settings_cas.test.sql` | 6 | `update_space_settings()` compare-and-swap: saved, conflict, forbidden for non-admins, not found |
-| `16_schema_drift.test.sql` | 22 | Schema drift: `kf_record_schema_drift()` is service-role only, only flags without an author keep the `schema_drift` evidence marker, keeps one live drift flag per concept and identifier, gives the flag the narrower of the concept and source audiences and opens none when they don't overlap |
+| `16_schema_drift.test.sql` | 27 | Schema drift: `kf_record_schema_drift()` is service-role only, only flags without an author keep the `schema_drift` evidence marker, keeps one live drift flag per concept and identifier, gives the flag the narrower of the concept and source audiences and opens none when they don't overlap |
 | `17_realtime.test.sql` | 39 | Realtime Authorization: presence on `proposal:<id>` follows proposal visibility (audiences, roles, workspaces), never agents or OAuth client tokens, no broadcast; curator progress on `curator:<space>` for editors and up, sent only through `kf_curator_progress()` (service role, validated events) |
 | `18_graph_recap.test.sql` | 40 | `knowledge_graph()` and `knowledge_recap()` run as the caller: restricted concepts, flags, proposals and evidence are neither drawn nor counted for people outside their audience or role |
 | `19_demo_mode.test.sql` | 86 | Public demo: only workspace owners enable and disable it, anonymous visitors join as readers, read unrestricted knowledge, flag within the limits, and cannot see the workspace's members, groups, agents or profiles, create workspaces, send traces, add sources, run the curator, verify, invite, change settings or reset; converted visitors stay restricted; joins, resets and disabling are serialized; the reset and disabling clear visitor data |
