@@ -162,7 +162,11 @@ function GraphPage() {
 
       {graph.truncated ? (
         <Callout tone="warn" className="mb-4" title={`Showing the first ${GRAPH_LIMIT.toLocaleString("en-US")} concepts by path`}>
-          Filter by kind to see the rest of the space.
+          Filters and counts here cover only these concepts. Find the others in{" "}
+          <Link href={`${ctx.base}/knowledge`} className="text-fg underline underline-offset-2">
+            Knowledge
+          </Link>
+          .
         </Callout>
       ) : null}
 

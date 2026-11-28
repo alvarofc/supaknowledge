@@ -31,11 +31,10 @@ export function askAllowsAnonymous(): boolean {
 
 let limiter: AskRateLimiter | null = null;
 
+// No timers here: on Cloudflare Workers a timer started inside one request does not outlive it. The limiter sweeps
+// expired windows itself as it is used.
 export function askLimiter(): AskRateLimiter {
-  if (!limiter) {
-    limiter = new AskRateLimiter({ perMinute: perMinuteFromEnv(env("KF_ASK_MESSAGES_PER_MINUTE")) });
-    setInterval(() => limiter?.sweep(), 5 * 60_000).unref?.();
-  }
+  limiter ??= new AskRateLimiter({ perMinute: perMinuteFromEnv(env("KF_ASK_MESSAGES_PER_MINUTE")) });
   return limiter;
 }
 
@@ -43,16 +42,17 @@ export function askPerMinute(): number {
   return perMinuteFromEnv(env("KF_ASK_MESSAGES_PER_MINUTE"));
 }
 
-/** The MCP server's instructions and tools do not depend on the caller; refetch them every few minutes. */
+/**
+ * The MCP server's instructions and tools do not depend on the caller; refetch them every few minutes. Only resolved
+ * values are shared between requests: on Cloudflare Workers a request may not wait on I/O another request started,
+ * so concurrent requests on a cold cache each fetch.
+ */
 const META_TTL_MS = 5 * 60_000;
-let meta: { at: number; value: Promise<{ instructions: string; tools: McpTool[] }> } | null = null;
+let meta: { at: number; value: { instructions: string; tools: McpTool[] } } | null = null;
 
-export function mcpMeta(client: McpClient): Promise<{ instructions: string; tools: McpTool[] }> {
-  if (meta && Date.now() - meta.at < META_TTL_MS) return meta.value;
-  const value = Promise.all([client.instructions(), client.listTools()]).then(([instructions, tools]) => ({ instructions, tools }));
-  meta = { at: Date.now(), value };
-  value.catch(() => {
-    if (meta?.value === value) meta = null;
-  });
-  return value;
+export async function mcpMeta(client: McpClient, now: () => number = Date.now): Promise<{ instructions: string; tools: McpTool[] }> {
+  if (meta && now() - meta.at < META_TTL_MS) return meta.value;
+  const [instructions, tools] = await Promise.all([client.instructions(), client.listTools()]);
+  meta = { at: now(), value: { instructions, tools } };
+  return meta.value;
 }

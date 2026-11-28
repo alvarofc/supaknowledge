@@ -174,7 +174,7 @@ Optional, server-only (read at runtime, not inlined; no `VITE_` prefix):
 | `AI_GATEWAY_API_KEY`, `OPENROUTER_API_KEY` | Gateway keys, for `vercel/...` and `openrouter/...` model ids. |
 | `KF_LLM_FALLBACK_MODELS` | Models tried in order when the model errors. |
 | `KF_ASK_MESSAGES_PER_MINUTE` | Questions one person may ask per minute (default 10). |
-| `KF_ASK_ANONYMOUS` | `true` lets anonymous sessions (public demo visitors) use Ask. Off by default: each visitor is a new user, so the per-person limit does not cap model spend. |
+| `KF_ASK_ANONYMOUS` | `true` lets public demo visitors use Ask, including visitors who converted their anonymous account (`am_demo_visitor()`). Off by default: each visitor is a new user, so the per-person limit does not cap model spend. |
 | `KF_DEMO` | `true` only on a [public demo](deploy.md#host-a-public-demo): the sign-in page offers **Try the demo**, an anonymous Supabase Auth session that joins the demo space as a reader. The database decides what demo visitors can do. |
 
 The `KF_LLM_*` variables mean the same as for the curator; see [model configuration](curator.md#model-configuration).
@@ -440,12 +440,18 @@ or flags the answer, and the curator learns from both.
   that column is X") are then mined by the curator like any agent trace. The page says so under its heading.
   - When the model saw restricted concepts, the trace's audience is narrowed to the groups every one of those concepts
     lists, so only reviewers in that audience can read it. When no group fits (concepts from groups that do not
-    overlap), that answer is not recorded, and the page says so.
+    overlap), that answer is not recorded, and the page says so. The trace is named after its first question in the
+    same write that narrows it, so the name is never readable more widely than the answer.
+  - Once an answer is not recorded (no audience fits, or recording failed), the rest of the conversation is not
+    recorded either: a later answer can repeat it from the history without calling a tool. The route compares the
+    questions the browser sends with the questions already in the trace. "New conversation" starts recording again.
   - Space admins can turn recording off in **Settings → Curator & policy → Ask** (`ask.record_traces`). Ask then
     records no traces. Reads still count as concept usage, and flags the agent raises still reach the inbox, as with
     any MCP client.
 - **Limits.** One question at a time per person, and `KF_ASK_MESSAGES_PER_MINUTE` questions per minute (default 10),
-  counted in the memory of each Studio server process. Questions are at most 4,000 characters.
+  counted in the memory of each Studio server process (or Worker isolate), so with several instances the limit applies
+  per instance. Questions are at most 4,000 characters. Demo visitors, including those who converted their anonymous
+  account, cannot use Ask unless `KF_ASK_ANONYMOUS=true`.
 
 The conversation lives in the browser tab; "New conversation" starts a new trace.
 

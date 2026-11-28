@@ -24,6 +24,8 @@ interface Turn {
   status: "streaming" | "done" | "error";
   error: string | null;
   flagged: boolean;
+  /** the server refused the question before answering (rate limit, expired session): the model never saw it */
+  refused: boolean;
 }
 
 const USE_LABEL: Record<ConceptUse, string> = { read: "Read", loaded: "Loaded", found: "Search result" };
@@ -32,10 +34,14 @@ function newId(): string {
   return crypto.randomUUID();
 }
 
-/** The conversation sent with each question: every earlier question and the answer it got. */
+/**
+ * The conversation sent with each question: every earlier question the server took and the answer it got. The server
+ * stops recording the conversation when an earlier question here is missing from its trace.
+ */
 function history(turns: Turn[], question: string): AskMessage[] {
   const out: AskMessage[] = [];
   for (const t of turns) {
+    if (t.refused) continue;
     out.push({ role: "user", content: t.question });
     if (t.answer.trim()) out.push({ role: "assistant", content: t.answer });
   }
@@ -68,7 +74,7 @@ export function AskConversation({ workspace, space, base, model }: { workspace: 
     const messages = history(turns, question);
     setTurns((ts) => [
       ...ts,
-      { id, question, answer: "", calls: [], running: [], concepts: [], trace: null, status: "streaming", error: null, flagged: false },
+      { id, question, answer: "", calls: [], running: [], concepts: [], trace: null, status: "streaming", error: null, flagged: false, refused: false },
     ]);
     setDraft("");
     const ctl = new AbortController();
@@ -82,6 +88,7 @@ export function AskConversation({ workspace, space, base, model }: { workspace: 
       });
       if (!res.ok || !res.body) {
         const j = (await res.json().catch(() => null)) as { error?: unknown } | null;
+        if (!res.ok) update(id, (t) => ({ ...t, refused: true }));
         throw new Error(typeof j?.error === "string" ? j.error : `The question could not be sent (${res.status}).`);
       }
       const reader = res.body.getReader();

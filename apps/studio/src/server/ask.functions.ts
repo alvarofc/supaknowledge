@@ -3,7 +3,8 @@ import { ASK_FLAG_KINDS, ASK_LIMITS, flagShare, isUuid, normalizePath } from "@/
 import type { AskFlagKind } from "@/lib/ask";
 import { FUNCTIONS_URL, SUPABASE_PUBLISHABLE_KEY } from "@/lib/env";
 import { errorMessage } from "@/lib/format";
-import { askAllowsAnonymous, askModel, askPerMinute } from "@/server/ask/config.server";
+import { askRefusesDemoVisitor } from "@/server/ask/access.server";
+import { askModel, askPerMinute } from "@/server/ask/config.server";
 import { McpClient } from "@/server/ask/mcp.server";
 import { readSettings } from "@/server/settings.server";
 import { spaceParams } from "@/server/shell.functions";
@@ -18,8 +19,10 @@ export const loadAsk = createServerFn({ method: "GET" })
     const ctx = await getSpaceContext(data.workspace, data.space);
     const model = askModel();
     const user = await getUser();
+    // the page only hides the form; /api/ask makes the same check, refuses when it fails and says why
+    const demoVisitor = user ? await askRefusesDemoVisitor(getSupabase(), user).catch(() => false) : false;
     return {
-      demoVisitor: Boolean(user?.isAnonymous) && !askAllowsAnonymous(),
+      demoVisitor,
       model: model.ok ? model.config.model : null,
       modelProblem: model.ok ? null : { reason: model.reason, message: model.message },
       recordTraces: readSettings(ctx.space.settings).ask.record_traces,

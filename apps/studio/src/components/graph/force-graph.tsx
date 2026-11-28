@@ -227,7 +227,7 @@ export function ForceGraph({
                   opacity={dim ? 0.2 : 1}
                   className={cn("outline-none", href && "cursor-pointer")}
                   role={href ? "link" : undefined}
-                  tabIndex={href && n.type === "concept" ? 0 : undefined}
+                  tabIndex={href ? 0 : undefined}
                   aria-label={n.type === "concept" ? describeConcept(n) : `${EVIDENCE_LABEL[n.kind]}: ${n.label}`}
                   onPointerEnter={() => setHover(n.id)}
                   onPointerLeave={() => setHover((h) => (h === n.id ? null : h))}

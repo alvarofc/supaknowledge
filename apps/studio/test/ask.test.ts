@@ -7,6 +7,7 @@ import {
   flagShare,
   modelHistory,
   normalizePath,
+  planTurnRecord,
   splitNdjson,
   traceAudience,
   usedConcepts,
@@ -106,6 +107,24 @@ test("traceAudience: unrestricted stays open, restricted narrows to a group ever
   assert.deepEqual(traceAudience([], ["finance"]), ["finance"]);
   assert.deepEqual(traceAudience([["finance", "exec"]], ["exec"]), ["exec"]);
   assert.equal(traceAudience([["finance"]], ["hr"]), null);
+});
+
+test("planTurnRecord: names the trace with the audience the first turn allows, and stops after a turn that was not recorded", () => {
+  const base = { conceptAudiences: [] as string[][], traceAudience: [] as string[], recordedQuestions: 0, earlierQuestions: 0, traceNamed: false, question: "How  is\nrevenue split?" };
+  assert.deepEqual(planTurnRecord(base), { record: true, name: "Ask: How is revenue split?" });
+  // the name goes out with the narrowed audience, in the same write
+  assert.deepEqual(planTurnRecord({ ...base, conceptAudiences: [["finance"]] }), { record: true, audience: ["finance"], name: "Ask: How is revenue split?" });
+  // later turns keep the first question's name and an audience that does not change
+  assert.deepEqual(planTurnRecord({ ...base, traceAudience: ["finance"], recordedQuestions: 1, earlierQuestions: 1, traceNamed: true, conceptAudiences: [["finance"]] }), { record: true });
+  // no audience fits: nothing is written, not even the name
+  const skipped = planTurnRecord({ ...base, conceptAudiences: [["finance"], ["hr"]] });
+  assert.equal(skipped.record, false);
+  // the next turn may repeat that answer from the history without a tool call: the conversation stays unrecorded
+  const next = planTurnRecord({ ...base, recordedQuestions: 0, earlierQuestions: 1 });
+  assert.equal(next.record, false);
+  if (!next.record) assert.match(next.message, /Start a new conversation/);
+  // also when the trace could not be created for an earlier turn, or its events were not appended
+  assert.equal(planTurnRecord({ ...base, recordedQuestions: 1, earlierQuestions: 2, traceNamed: true }).record, false);
 });
 
 test("validateConversation: ends with a question, bounded, well formed", () => {
@@ -237,6 +256,43 @@ test("AskRateLimiter: one question at a time and N per minute per person", () =>
   }
 });
 
+test("AskRateLimiter forgets expired windows as it is used, without a timer", () => {
+  let now = 0;
+  const rl = new AskRateLimiter({ perMinute: 5, now: () => now });
+  const size = () => (rl as unknown as { hits: Map<string, number[]> }).hits.size;
+  for (const u of ["u1", "u2", "u3"]) {
+    const a = rl.acquire(u);
+    if (a.ok) a.release();
+  }
+  assert.equal(size(), 3);
+  now = 6 * 60_000;
+  const a = rl.acquire("u4");
+  if (a.ok) a.release();
+  assert.equal(size(), 1, "only the person who just asked is left");
+});
+
+test("mcpMeta caches the resolved tool list, never a failed or pending fetch", async () => {
+  const { mcpMeta } = await import("../src/server/ask/config.server.ts");
+  let now = 0;
+  let fetches = 0;
+  let fail = true;
+  const client = {
+    instructions: () => {
+      fetches++;
+      return fail ? Promise.reject(new Error("down")) : Promise.resolve("Use the tools.");
+    },
+    listTools: () => Promise.resolve([] as McpTool[]),
+  } as unknown as McpClient;
+  await assert.rejects(() => mcpMeta(client, () => now), /down/);
+  fail = false;
+  assert.equal((await mcpMeta(client, () => now)).instructions, "Use the tools.");
+  assert.equal((await mcpMeta(client, () => now)).instructions, "Use the tools.");
+  assert.equal(fetches, 2, "the failure was not cached and the success was");
+  now = 5 * 60_000;
+  await mcpMeta(client, () => now);
+  assert.equal(fetches, 3, "refetched after five minutes");
+});
+
 test("perMinuteFromEnv falls back to 10 for anything that is not a positive integer", () => {
   assert.equal(perMinuteFromEnv(undefined), 10);
   assert.equal(perMinuteFromEnv("0"), 10);
@@ -280,16 +336,18 @@ test("TraceClient: POST creates or finds the conversation's trace, PATCH appends
     init.method === "POST" ? new Response(JSON.stringify({ trace_id: "t-1", created: true, appended: 0 }), { status: 201 }) : new Response(JSON.stringify({ trace_id: "t-1" })),
   );
   const tc = new TraceClient({ endpoint: "http://sb/functions/v1/traces", accessToken: "user-jwt", fetch: f });
-  assert.equal(await tc.ensure({ space: "acme/revenue", externalId: "studio-ask:c1", name: "Ask: q", metadata: { source: "studio-ask" } }), "t-1");
-  await tc.append("t-1", [{ role: "user", content: "q", at: "2026-11-27T10:00:00.000Z" }], ["g1"]);
+  assert.equal(await tc.ensure({ space: "acme/revenue", externalId: "studio-ask:c1", metadata: { source: "studio-ask" } }), "t-1");
+  await tc.append("t-1", [{ role: "user", content: "q", at: "2026-11-27T10:00:00.000Z" }], { audience: ["g1"], name: "Ask: q" });
   await tc.append("t-1", []);
   assert.equal(calls[0].url, "http://sb/functions/v1/traces");
-  assert.deepEqual(calls[0].body, { space: "acme/revenue", external_id: "studio-ask:c1", name: "Ask: q", metadata: { source: "studio-ask" }, events: [] });
+  assert.deepEqual(calls[0].body, { space: "acme/revenue", external_id: "studio-ask:c1", metadata: { source: "studio-ask" }, events: [] });
   assert.equal((calls[0].init.headers as Record<string, string>).Authorization, "Bearer user-jwt");
   assert.equal(calls[1].url, "http://sb/functions/v1/traces/t-1");
   assert.equal(calls[1].init.method, "PATCH");
   assert.deepEqual(calls[1].body?.audience, ["g1"]);
+  assert.equal(calls[1].body?.name, "Ask: q");
   assert.equal("audience" in (calls[2].body ?? {}), false);
+  assert.equal("name" in (calls[2].body ?? {}), false);
 });
 
 test("TraceClient surfaces the function's error", async () => {
@@ -370,6 +428,20 @@ test("runAsk: MCP tools are called with the trace id, results reach the model, a
   assert.ok(JSON.stringify(scripted.prompts[1]).includes("data/bigquery/revenue"));
   // and the system prompt starts with the MCP server's own instructions
   assert.ok(JSON.stringify(scripted.prompts[0]).includes("MCP server instructions."));
+});
+
+test("runAsk: a run that ends without an answer is reported as an error", async () => {
+  const { runAsk } = await import("../src/server/ask/agent.server.ts");
+  const base = { config: { model: "unused/model" }, instructions: "x", tools: askTools(TOOLS), messages: [{ role: "user" as const, content: "q" }], traceId: null, emit: () => {} };
+  // every step is a tool call until maxSteps runs out
+  const looping = scriptedModel(Array.from({ length: ASK_LIMITS.maxSteps }, (_, i) => () => [{ type: "tool-call", toolCallId: `m${i}`, toolName: "search_knowledge", input: JSON.stringify({ query: `q${i}` }) }]));
+  const run = await runAsk({ ...base, model: looping.model, callTool: () => Promise.resolve({ text: SEARCH_OUTPUT, isError: false }) });
+  assert.equal(run.calls.length, ASK_LIMITS.maxSteps);
+  assert.match(run.error ?? "", new RegExp(`all ${ASK_LIMITS.maxSteps} steps`));
+  // the model stops without writing anything
+  const silent = scriptedModel([() => []]);
+  const quiet = await runAsk({ ...base, model: silent.model, callTool: () => Promise.reject(new Error("not called")) });
+  assert.match(quiet.error ?? "", /without writing an answer/);
 });
 
 test("runAsk: an MCP error result is handed to the model as an error and recorded as one", async () => {

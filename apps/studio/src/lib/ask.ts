@@ -215,6 +215,45 @@ export function traceAudience(conceptAudiences: readonly (readonly string[])[], 
   return out.length ? out.sort() : null;
 }
 
+/** Name of a conversation's trace in Activity → Traces: its first question. */
+export function askTraceName(question: string): string {
+  const q = question.replace(/\s+/g, " ").trim();
+  return `Ask: ${q.length > 80 ? `${q.slice(0, 79)}…` : q}`;
+}
+
+export type TurnRecord = { record: false; message: string } | { record: true; audience?: string[]; name?: string };
+
+/**
+ * Whether one turn may be appended to the conversation's trace, and with what audience and name.
+ *
+ * - `earlierQuestions`: questions before this one in the conversation the browser sent; `recordedQuestions`: question
+ *   events already in the trace. When they differ, an earlier turn was not recorded (it used restricted knowledge no
+ *   audience fits, or recording failed), and this turn may repeat that knowledge from the history without a tool call,
+ *   so nothing more of the conversation is recorded.
+ * - The audience is narrowed with traceAudience; `audience` is set only when it changes.
+ * - The trace is named after its first question, in the same write that narrows its audience, so the name is never
+ *   readable more widely than the turn.
+ */
+export function planTurnRecord(o: {
+  conceptAudiences: readonly (readonly string[])[];
+  traceAudience: readonly string[];
+  recordedQuestions: number;
+  earlierQuestions: number;
+  traceNamed: boolean;
+  question: string;
+}): TurnRecord {
+  if (o.recordedQuestions !== o.earlierQuestions) {
+    return { record: false, message: "An earlier answer in this conversation was not sent to the curator, so the rest of it is not sent either. Start a new conversation to send it." };
+  }
+  const audience = traceAudience(o.conceptAudiences, o.traceAudience);
+  if (audience === null) {
+    return { record: false, message: "This answer used restricted knowledge from groups that do not overlap, so it was not sent to the curator. Later answers in this conversation are not sent either." };
+  }
+  const narrowed = audience.length && JSON.stringify(audience) !== JSON.stringify([...o.traceAudience].sort()) ? audience : undefined;
+  const name = !o.traceNamed && o.recordedQuestions === 0 ? askTraceName(o.question) : undefined;
+  return { record: true, ...(narrowed ? { audience: narrowed } : {}), ...(name ? { name } : {}) };
+}
+
 /**
  * Whether a flag raised from an answer may carry the question and answer. A flag is readable by everyone in the space
  * when its concept is unrestricted, or by the concept's audience groups. The answer may be copied only when every

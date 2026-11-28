@@ -49,6 +49,13 @@ function errorText(e: unknown): string {
   return typeof e === "string" ? e : JSON.stringify(e);
 }
 
+/** The error for a run that ended without writing an answer (every step went to tool calls, or the model wrote nothing). */
+export function noAnswer(steps: number): string {
+  return steps >= ASK_LIMITS.maxSteps
+    ? `The agent used all ${ASK_LIMITS.maxSteps} steps on tool calls without writing an answer. Ask a narrower question.`
+    : "The model finished without writing an answer. Ask the question again.";
+}
+
 export async function runAsk(o: RunAskOptions): Promise<AskRun> {
   const timeline: TimelineItem[] = [];
   const calls: AskToolCall[] = [];
@@ -100,6 +107,7 @@ export async function runAsk(o: RunAskOptions): Promise<AskRun> {
       ...(o.signal ? { abortSignal: o.signal } : {}),
     });
     let needsBreak = false;
+    let steps = 0;
     for await (const chunk of out.fullStream as AsyncIterable<{ type: string; payload?: Record<string, unknown> }>) {
       if (chunk.type === "text-delta") {
         let delta = typeof chunk.payload?.text === "string" ? chunk.payload.text : "";
@@ -117,11 +125,14 @@ export async function runAsk(o: RunAskOptions): Promise<AskRun> {
       } else if (chunk.type === "step-finish") {
         flushText();
         needsBreak = true;
+        steps++;
       } else if (chunk.type === "error") {
         error = errorText(chunk.payload?.error);
       }
     }
     if (!error && out.error) error = errorText(out.error);
+    if (!error && o.signal?.aborted) error = STOPPED;
+    if (!error && !text.trim()) error = noAnswer(steps);
   } catch (e) {
     error = o.signal?.aborted ? STOPPED : errorText(e);
   }

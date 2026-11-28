@@ -87,6 +87,9 @@ test("month helpers clamp, shift and label months in UTC", () => {
   assert.equal(normalizeMonth(undefined, now), "2026-11");
   assert.equal(shiftMonth("2026-01", -1), "2025-12");
   assert.equal(shiftMonth("2026-12", 1), "2027-01");
+  // years Date.UTC() would read as 19xx are refused, and shifting never leaves the supported range
+  assert.equal(normalizeMonth("0050-01", now), "2026-11");
+  assert.equal(shiftMonth("1000-01", -1), "1000-01");
   assert.equal(monthLabel("2026-11"), "November 2026");
   assert.deepEqual(recentMonths("2026-02", 3), ["2026-02", "2026-01", "2025-12"]);
 });

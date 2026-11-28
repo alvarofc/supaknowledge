@@ -1,5 +1,5 @@
 import { Check, Circle, FileDiff, Loader2, TriangleAlert, X, Zap } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CuratorProgress } from "@supaknowledge/core/progress";
 import { RunCuratorButton } from "@/components/activity/run-curator-button";
 import { StatusDot } from "@/components/kf/badges";
@@ -24,38 +24,50 @@ export interface LiveRun {
 const RECENT_MS = 30 * 60_000;
 
 /**
+ * The run worth replaying: the active one, or one that ended recently. Its stored events are replayed from just before
+ * it was created; undefined when there is none.
+ */
+export function replayStart(run: { createdAt: string; finishedAt: string | null; active: boolean } | null, now: number): number | undefined {
+  if (!run) return undefined;
+  if (!run.active && (!run.finishedAt || now - Date.parse(run.finishedAt) > RECENT_MS)) return undefined;
+  return Date.parse(run.createdAt) - 5_000;
+}
+
+/**
  * The space's curator, live: whether it is running and, step by step, what the current (or just finished) run does.
  * Steps arrive over Realtime Broadcast on the private channel curator:<space id> (editors and up; see
  * kf_curator_progress()). They carry ids and counts only; a proposal's title is read through RLS here, so someone who
- * cannot see the proposal never sees it. On join, stored events of the shown run are replayed (up to 25).
+ * cannot see the proposal never sees it. On join, stored events of the shown run are replayed (up to 25), and the
+ * channel is joined again with a new replay window when another run becomes the one to show (its first events may
+ * have been sent before the page heard of it). Render it with `key={space id}`: its state belongs to one space.
  */
 export function CuratorLive({ spaceId, base, runs, canRun }: { spaceId: string; base: string; runs: LiveRun[]; canRun: boolean }) {
   const active = runs.find((r) => r.status === "queued" || r.status === "running") ?? null;
   const latest = runs[0] ?? null;
   const lastFinished = runs.find((r) => r.finished_at) ?? null;
   const [events, setEvents] = useState<CuratorProgress[]>([]);
-  // replay from the run worth showing at mount: the active one, or one that ended recently
-  const [replaySince] = useState(() => {
-    const r = active ?? latest;
-    if (!r) return undefined;
-    if (!active && (!r.finished_at || Date.now() - Date.parse(r.finished_at) > RECENT_MS)) return undefined;
-    return Date.parse(r.created_at) - 5_000;
-  });
+  // the run to replay: the active one, or the latest (replayed only if it ended recently)
+  const replayRun = active ?? latest;
+  const replayCreatedAt = replayRun?.created_at ?? null;
+  const replayFinishedAt = replayRun?.finished_at ?? null;
+  const replayActive = Boolean(active);
+  // events already shown, across rejoins: a replay repeats the ones received live
+  const seen = useRef(new Set<string>());
 
   useEffect(() => {
-    const seen = new Set<string>();
+    const replaySince = replayStart(replayCreatedAt ? { createdAt: replayCreatedAt, finishedAt: replayFinishedAt, active: replayActive } : null, Date.now());
     const h = joinChannel(`curator:${spaceId}`, { broadcast: { replaySince } }, {
       onBroadcast: (msg) => {
         const e = parseProgress(msg.payload);
         if (!e) return;
-        const id = msg.meta?.id ?? `${e.task_id}|${e.at}|${e.seq}`;
-        if (seen.has(id)) return;
-        seen.add(id);
+        const id = `${e.run_id}|${e.task_id}|${e.seq}|${e.at}`;
+        if (seen.current.has(id)) return;
+        seen.current.add(id);
         setEvents((prev) => [...prev, e].slice(-500));
       },
     });
     return () => h.leave();
-  }, [spaceId, replaySince]);
+  }, [spaceId, replayCreatedAt, replayFinishedAt, replayActive]);
 
   const shown = runToShow(active?.id ?? null, events, latest?.id ?? null);
   const groups = buildTimeline(events, shown);

@@ -40,14 +40,16 @@ export function useProposalPresence(proposalId: string, selfId: string, track: R
 
 /** Who has each of these proposals open (the inbox watches without appearing itself). */
 export function useProposalsPresence(proposalIds: string[], selfId: string): Record<string, Viewer[]> {
-  const [byId, setById] = useState<Record<string, Viewer[]>>({});
   const key = proposalIds.slice(0, MAX_WATCHED).join(",");
+  // keyed by the watched set: viewers of proposals no longer watched are dropped, never shown again later
+  const [seen, setSeen] = useState<{ key: string; byId: Record<string, Viewer[]> }>({ key, byId: {} });
 
   useEffect(() => {
     if (!key) return;
     const handles = key.split(",").map((id) =>
       joinChannel(`proposal:${id}`, { presence: { key: selfId } }, {
-        onPresence: (state) => setById((prev) => ({ ...prev, [id]: viewersFrom(state, selfId) })),
+        onPresence: (state) =>
+          setSeen((prev) => ({ key, byId: { ...(prev.key === key ? prev.byId : {}), [id]: viewersFrom(state, selfId) } })),
       }),
     );
     return () => {
@@ -55,7 +57,7 @@ export function useProposalsPresence(proposalIds: string[], selfId: string): Rec
     };
   }, [key, selfId]);
 
-  return byId;
+  return seen.key === key ? seen.byId : {};
 }
 
 type Person = { name: string; kind: "human" | "agent" };
@@ -77,7 +79,8 @@ export function usePeople(ids: string[], known: ProfileMap = {}): Map<string, Pe
     if (!missing.length) return;
     let cancelled = false;
     void (async () => {
-      const { data } = await createClient().from("profiles").select("id, display_name, kind").in("id", missing);
+      const { data, error } = await createClient().from("profiles").select("id, display_name, kind").in("id", missing);
+      if (error) return; // transient: leave the ids unresolved, so the next lookup asks for them again
       for (const id of missing) people.set(id, null);
       for (const p of data ?? []) people.set(p.id, { name: p.display_name ?? "A teammate", kind: p.kind });
       if (!cancelled) bump((n) => n + 1);
