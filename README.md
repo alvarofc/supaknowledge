@@ -155,7 +155,7 @@ More: [getting started](docs/getting-started.md).
 |---|---|
 | `supabase/migrations` | Schema, RLS, RPCs, queues, cron jobs, Storage buckets, Realtime |
 | `supabase/functions` | Edge Functions: `mcp`, `agents`, `traces`, `bundle`, `curator`, `embed`, `connectors`, `maintenance`, and `oauth-broker` (only for whoever runs the Supabase OAuth app of `kf deploy --login`) |
-| `supabase/tests/database` | 884 pgTAP tests of the access model |
+| `supabase/tests/database` | 900 pgTAP tests of the access model |
 | `packages/core` | `@supaknowledge/core` (internal, not published): OKF + Agent Skills formats, chunking, access rules, policy, the curator engine |
 | `packages/cli` | `@supaknowledge/cli`: the `supaknowledge` command, alias `kf` |
 | `packages/sdk`, `sdks/python` | `@supaknowledge/sdk` (TypeScript) and `supaknowledge` (Python): search, flag, traces, OpenAI-compatible / JSON Schema tool helpers |
