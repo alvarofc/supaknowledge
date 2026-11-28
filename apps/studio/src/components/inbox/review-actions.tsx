@@ -83,9 +83,11 @@ export function ReviewActions({
 
   useEffect(() => {
     onReviewingChange?.(dialog !== null);
+    // unmounting with the form open (someone else decided, the page re-rendered without it) stops "reviewing"
+    return () => onReviewingChange?.(false);
   }, [dialog, onReviewingChange]);
 
-  const rejectError = dialog === "reject" && touched && !note.trim() ? "A reason is required — the curator reads it on its next run." : null;
+  const rejectError = dialog === "reject" && touched && !note.trim() ? "A reason is required. The curator reads it on its next run." : null;
 
   function close() {
     setDialog(null);

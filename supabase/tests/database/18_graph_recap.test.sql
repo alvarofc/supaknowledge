@@ -2,7 +2,7 @@
 -- drawn and counted.
 begin;
 \ir _fixture.psql
-select plan(38);
+select plan(40);
 
 -- World for this file:
 --   prop_pub applied by the auto-apply policy (service role): c_pub revision 2, resolves flag_pub (raised by agent)
@@ -29,6 +29,18 @@ update public.concepts set stale_after = now() - interval '1 day' where id = tes
 insert into public.proposal_citations (proposal_id, label, ref_kind, ref_id, audience) values
   (tests.id('prop_pub'), 'arr', 'concept', tests.id('c_fin'), array[tests.id('g_fin')]),
   (tests.id('prop_pub'), 'run', 'trace', tests.id('tr_agent'), '{}');
+-- a document the curator only read while drafting prop_pub: evidence for access, not a citation to draw
+insert into public.source_documents (source_id, space_id, external_id, title, content, content_hash, audience, storage_path)
+values (tests.id('src_pub'), tests.id('s1'), 'm9', 'Only read', 'background', 'h9', '{}', 'x/m9.txt')
+returning id as consulted_doc \gset
+insert into public.proposal_citations (proposal_id, label, ref_kind, ref_id, audience, consulted) values
+  (tests.id('prop_pub'), 'read', 'source_document', :'consulted_doc', '{}', true);
+-- a flag a reviewer marked resolved with a proposal that was never applied: not a fix
+insert into public.proposals (space_id, author, created_by, title) values (tests.id('s1'), 'curator/test', null, 'Still pending')
+  returning id as pending_id \gset
+insert into public.flags (space_id, created_by, kind, concept_id, concept_path, observation, status, proposal_id, resolved_at, created_at)
+values (tests.id('s1'), tests.id('s_reader'), 'unclear', tests.id('c_pub'), 'metrics/active-users', 'resolved by hand',
+        'resolved', :'pending_id', now(), now() - interval '30 minutes');
 
 -- ---------------------------------------------------------------------------------------------------------
 -- knowledge_graph
@@ -56,7 +68,9 @@ select tests.as_postgres();
 delete from public.proposal_citations where proposal_id = tests.id('prop_pub') and ref_kind = 'concept';
 select tests.as_user('s_editor');
 select is(jsonb_array_length(public.knowledge_graph(tests.id('s1')) -> 'citations'), 1,
-  'an editor sees the document citation of a proposal they can fully see; the trace (reviewer-only) is dropped');
+  'an editor sees the document citation of a proposal they can fully see; the trace (reviewer-only) and the consulted document are dropped');
+select ok(not exists (select 1 from jsonb_array_elements(public.knowledge_graph(tests.id('s1')) -> 'evidence') e where e ->> 'id' = :'consulted_doc'),
+  'consulted evidence is not drawn');
 select is(public.knowledge_graph(tests.id('s1')) #>> '{evidence,0,label}', 'General thread', 'evidence carries a label');
 
 select tests.as_user('s_reviewer');
@@ -83,12 +97,14 @@ select is((public.knowledge_recap((now() at time zone 'UTC')::date, tests.id('s1
 select is((public.knowledge_recap((now() at time zone 'UTC')::date, tests.id('s1')) #>> '{most_corrected,path}'), 'metrics/active-users', 'reader: most corrected is a visible concept');
 select is((public.knowledge_recap((now() at time zone 'UTC')::date, tests.id('s1')) ->> 'applied_by_policy')::int, 1, 'reader: one proposal applied by policy');
 select is((public.knowledge_recap((now() at time zone 'UTC')::date, tests.id('s1')) ->> 'applied_by_people')::int, 0, 'reader: the finance proposal is not counted');
-select is((public.knowledge_recap((now() at time zone 'UTC')::date, tests.id('s1')) ->> 'top_flagger'), null, 'reader: no resolved flags of their own, no top flagger');
+select is((public.knowledge_recap((now() at time zone 'UTC')::date, tests.id('s1')) ->> 'top_flagger'), null, 'reader: no flag of their own was fixed, no top flagger');
+select is((public.knowledge_recap((now() at time zone 'UTC')::date, tests.id('s1')) ->> 'flags_fixed')::int, 0, 'reader: their flag resolved with a pending proposal is not fixed');
 
 select tests.as_user('fin_editor');
 select is((public.knowledge_recap((now() at time zone 'UTC')::date, tests.id('s1')) ->> 'concepts_changed')::int, 2, 'finance editor: both concepts changed');
 select is((public.knowledge_recap((now() at time zone 'UTC')::date, tests.id('s1')) ->> 'applied_by_people')::int, 1, 'finance editor: one proposal applied by a person');
-select is((public.knowledge_recap((now() at time zone 'UTC')::date, tests.id('s1')) ->> 'flags_fixed')::int, 3, 'finance editor: three flags fixed');
+select is((public.knowledge_recap((now() at time zone 'UTC')::date, tests.id('s1')) ->> 'flags_fixed')::int, 3,
+  'finance editor: three flags fixed; the flag resolved with a pending proposal is not one');
 select is((public.knowledge_recap((now() at time zone 'UTC')::date, tests.id('s1')) #>> '{top_flagger,n}')::int, 2, 'the top flagger raised two of them');
 select is((public.knowledge_recap((now() at time zone 'UTC')::date, tests.id('s1')) #>> '{top_flagger,kind}'), 'human', 'and is a person');
 select is((public.knowledge_recap((now() at time zone 'UTC')::date, tests.id('s1')) ->> 'median_fix_seconds')::numeric, 7200::numeric, 'median flag to fix is two hours');

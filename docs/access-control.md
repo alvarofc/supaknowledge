@@ -6,7 +6,7 @@ JWT. Edge Functions do not re-implement permissions; they call the database as t
 and the CLI only hide buttons.
 
 The model was designed in [DESIGN.md §5a](DESIGN.md#5a-access-control-supabase-auth--rls) and is pinned down by
-879 pgTAP tests ([below](#tests)).
+884 pgTAP tests ([below](#tests)).
 
 ## Principals
 
@@ -136,6 +136,11 @@ a `ref_id` that carries its audience (only the service role may state such an au
 to the workspace). The curator's triage clusters signals one audience at a time, and flag dismissal reasons are
 replaced by a fixed code when the model's context held material the flag's readers cannot see; see
 [the curator](curator.md#the-invariant-everything-a-model-saw-is-evidence).
+
+Curator activity is shown to editors and up as counts across every audience: a run's `stats` (flags, traces,
+clusters, proposals, escalations) and the live progress events on `curator:<space id>`, which carry curator row ids,
+counts and timings, never titles, paths, topics or evidence text. A proposal id resolves to a title only through
+the proposals policy above.
 
 ## The escalation guard
 
@@ -318,8 +323,8 @@ material; every test file runs inside a transaction that is rolled back.
 | `15_settings_cas.test.sql` | 6 | `update_space_settings()` compare-and-swap: saved, conflict, forbidden for non-admins, not found |
 | `16_schema_drift.test.sql` | 22 | Schema drift: `kf_record_schema_drift()` is service-role only, only flags without an author keep the `schema_drift` evidence marker, keeps one live drift flag per concept and identifier, gives the flag the narrower of the concept and source audiences and opens none when they don't overlap |
 | `17_realtime.test.sql` | 39 | Realtime Authorization: presence on `proposal:<id>` follows proposal visibility (audiences, roles, workspaces), never agents or OAuth client tokens, no broadcast; curator progress on `curator:<space>` for editors and up, sent only through `kf_curator_progress()` (service role, validated events) |
-| `18_graph_recap.test.sql` | 38 | `knowledge_graph()` and `knowledge_recap()` run as the caller: restricted concepts, flags, proposals and evidence are neither drawn nor counted for people outside their audience or role |
-| `19_demo_mode.test.sql` | 45 | Public demo: only workspace owners enable it, anonymous visitors join as readers, read unrestricted knowledge, flag within the limits, and cannot create workspaces, send traces, add sources, run the curator, verify, invite, change settings or reset; converted visitors stay restricted; the reset clears visitor data |
+| `18_graph_recap.test.sql` | 40 | `knowledge_graph()` and `knowledge_recap()` run as the caller: restricted concepts, flags, proposals and evidence are neither drawn nor counted for people outside their audience or role |
+| `19_demo_mode.test.sql` | 48 | Public demo: only workspace owners enable it, anonymous visitors join as readers, read unrestricted knowledge, flag within the limits, and cannot create workspaces, send traces, add sources, run the curator, verify, invite, change settings or reset; converted visitors stay restricted; the reset clears visitor data |
 
 Run them against a running local stack:
 

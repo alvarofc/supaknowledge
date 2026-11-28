@@ -8,8 +8,8 @@
   "scripts": {
     "dev": "vite dev",
     "build": "vite build",
-    "build:cloudflare": "NITRO_PRESET=cloudflare_module vite build",
-    "deploy:cloudflare": "npx --yes wrangler@4.166.0 deploy --config .output/server/wrangler.json",
+    "build:cloudflare": "node scripts/build-cloudflare.mjs",
+    "deploy:cloudflare": "wrangler deploy --config .output/server/wrangler.json",
     "start": "node .output/server/index.mjs",
     "preview": "vite preview --port 3000 --host 127.0.0.1",
     "lint": "eslint .",
@@ -46,6 +46,7 @@
     "eslint-plugin-react-hooks": "7.1.1",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
-    "vite": "8.3.8"
+    "vite": "8.3.8",
+    "wrangler": "4.166.0"
   }
 }

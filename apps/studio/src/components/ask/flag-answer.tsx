@@ -29,6 +29,7 @@ export function FlagAnswerDialog({
   question,
   answer,
   concepts,
+  earlierConcepts,
   traceId,
 }: {
   open: boolean;
@@ -39,6 +40,7 @@ export function FlagAnswerDialog({
   question: string;
   answer: string;
   concepts: UsedConcept[];
+  earlierConcepts: string[];
   traceId: string | null;
 }) {
   const toast = useToast();
@@ -68,6 +70,7 @@ export function FlagAnswerDialog({
           question,
           answer,
           concepts: concepts.map((c) => c.path),
+          earlierConcepts,
           traceId,
         },
       });
@@ -110,7 +113,9 @@ export function FlagAnswerDialog({
             onChange={(e) => {
               const k = e.target.value as AskFlagKind;
               setKind(k);
+              // "None" means the knowledge is missing: any other kind is about a concept the answer used
               if (k === "missing") setConcept(NO_CONCEPT);
+              else if (concept === NO_CONCEPT) setConcept(firstRead || (concepts[0]?.path ?? NO_CONCEPT));
             }}
           >
             {ASK_FLAG_KINDS.map((k) => (
@@ -121,7 +126,14 @@ export function FlagAnswerDialog({
           </Select>
         </Field>
         <Field label="Concept" htmlFor={`${id}-concept`}>
-          <Select id={`${id}-concept`} value={concept} onChange={(e) => setConcept(e.target.value)}>
+          <Select
+            id={`${id}-concept`}
+            value={concept}
+            onChange={(e) => {
+              setConcept(e.target.value);
+              if (e.target.value === NO_CONCEPT) setKind("missing");
+            }}
+          >
             <option value={NO_CONCEPT}>None: the knowledge is missing</option>
             {concepts.map((c) => (
               <option key={c.path} value={c.path}>

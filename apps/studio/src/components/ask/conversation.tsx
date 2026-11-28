@@ -9,7 +9,7 @@ import { Callout, SectionLabel } from "@/components/ui/card";
 import { cn } from "@/components/ui/cn";
 import { Textarea } from "@/components/ui/form";
 import { Link } from "@/components/ui/link";
-import { ASK_LIMITS, STOPPED, splitNdjson } from "@/lib/ask";
+import { ASK_LIMITS, STOPPED, splitNdjson, usedConcepts } from "@/lib/ask";
 import type { AskMessage, AskToolCall, AskTraceState, ConceptUse, UsedConcept } from "@/lib/ask";
 
 interface Turn {
@@ -24,23 +24,44 @@ interface Turn {
   status: "streaming" | "done" | "error";
   error: string | null;
   flagged: boolean;
+  /** the server refused the question before answering (rate limit, expired session): the model never saw it */
+  refused: boolean;
 }
 
 const USE_LABEL: Record<ConceptUse, string> = { read: "Read", loaded: "Loaded", found: "Search result" };
 
+/** A v4 UUID. crypto.randomUUID() exists only in secure contexts (https, localhost); getRandomValues() everywhere. */
 function newId(): string {
-  return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-/** The conversation sent with each question: every earlier question and the answer it got. */
+/**
+ * The conversation sent with each question: every earlier question the server took and the answer it got. The server
+ * stops recording the conversation when an earlier question here is missing from its trace.
+ */
 function history(turns: Turn[], question: string): AskMessage[] {
   const out: AskMessage[] = [];
   for (const t of turns) {
+    if (t.refused) continue;
     out.push({ role: "user", content: t.question });
     if (t.answer.trim()) out.push({ role: "assistant", content: t.answer });
   }
   out.push({ role: "user", content: question });
   return out;
+}
+
+/** Concepts the answers before `id` used, whatever happened to their traces. */
+function earlierConcepts(turns: Turn[], id: string): string[] {
+  const out = new Set<string>();
+  for (const t of turns) {
+    if (t.id === id) break;
+    for (const c of usedConcepts(t.calls)) out.add(c.path);
+  }
+  return [...out];
 }
 
 export function AskConversation({ workspace, space, base, model }: { workspace: string; space: string; base: string; model: string }) {
@@ -68,7 +89,7 @@ export function AskConversation({ workspace, space, base, model }: { workspace: 
     const messages = history(turns, question);
     setTurns((ts) => [
       ...ts,
-      { id, question, answer: "", calls: [], running: [], concepts: [], trace: null, status: "streaming", error: null, flagged: false },
+      { id, question, answer: "", calls: [], running: [], concepts: [], trace: null, status: "streaming", error: null, flagged: false, refused: false },
     ]);
     setDraft("");
     const ctl = new AbortController();
@@ -82,6 +103,7 @@ export function AskConversation({ workspace, space, base, model }: { workspace: 
       });
       if (!res.ok || !res.body) {
         const j = (await res.json().catch(() => null)) as { error?: unknown } | null;
+        if (!res.ok) update(id, (t) => ({ ...t, refused: true }));
         throw new Error(typeof j?.error === "string" ? j.error : `The question could not be sent (${res.status}).`);
       }
       const reader = res.body.getReader();
@@ -190,6 +212,7 @@ export function AskConversation({ workspace, space, base, model }: { workspace: 
           question={flagTurn.question}
           answer={flagTurn.answer}
           concepts={flagTurn.concepts}
+          earlierConcepts={earlierConcepts(turns, flagTurn.id)}
           traceId={flagTurn.trace?.status === "recorded" ? flagTurn.trace.traceId : null}
         />
       ) : null}

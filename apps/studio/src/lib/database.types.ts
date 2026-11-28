@@ -771,6 +771,9 @@ isOneToOne: false
         isOneToOne: true
         isSetofReturn: false
       } },
+"am_demo_visitor":
+{ Args: never; Returns: boolean
+                           },
 "apply_proposal":
 { Args: { "p_actor"?: string,"p_note"?: string,"p_proposal": string }; Returns: {
               "applied_at": string | null,

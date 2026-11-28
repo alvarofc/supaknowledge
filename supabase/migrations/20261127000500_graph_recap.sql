@@ -40,7 +40,8 @@ language sql stable security invoker set search_path = '' as $$
     join public.proposals p on p.id = pc.proposal_id
     left join public.proposal_ops o on o.id = pc.op_id
     left join public.proposal_ops o2 on pc.op_id is null and o2.proposal_id = pc.proposal_id
-    where p.space_id = p_space and p.status = 'applied'
+    -- consulted rows are what the curator read while drafting, not what the proposal cites
+    where p.space_id = p_space and p.status = 'applied' and not pc.consulted
       and pc.ref_kind in ('source_document', 'trace', 'flag', 'concept') and pc.ref_id is not null
   ),
   cit_c as (select * from cit where concept_id in (select id from c)),
@@ -99,6 +100,17 @@ grant execute on function public.knowledge_graph(uuid, int) to authenticated, se
 --   median_fix_seconds  median time from a flag being raised to the proposal that resolved it being applied
 --   went_stale / stale_fixed  stable concepts whose stale_after date fell in the month (and had passed) while
 --                       that revision was still current; of those, how many got a new revision before month end
+-- The proposal a flag points to was applied. Flags carry proposal_id, and reviewers can mark a flag resolved with any
+-- proposal (not only apply_proposal() does), so "fixed" checks the proposal. Security definer: proposals are
+-- editor-only, and a reader still counts their own flags that an applied proposal fixed. It reveals only the status of
+-- a proposal whose id is already on a flag the caller can read.
+create or replace function private.proposal_applied(p_proposal uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.proposals p where p.id = p_proposal and p.status = 'applied');
+$$;
+revoke execute on function private.proposal_applied(uuid) from public, anon;
+grant execute on function private.proposal_applied(uuid) to authenticated, service_role;
+
 create or replace function public.knowledge_recap(p_month date, p_space uuid default null, p_workspace uuid default null)
 returns jsonb
 language sql stable security invoker set search_path = '' as $$
@@ -143,6 +155,7 @@ language sql stable security invoker set search_path = '' as $$
     select f.created_by, f.created_at, f.resolved_at
     from public.flags f, bounds b
     where f.space_id in (select id from sp) and f.status = 'resolved' and f.proposal_id is not null
+      and private.proposal_applied(f.proposal_id)
       and f.resolved_at >= b.m_start and f.resolved_at < b.m_end
   ),
   flaggers as (

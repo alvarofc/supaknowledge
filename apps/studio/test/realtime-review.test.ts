@@ -31,6 +31,10 @@ test("initials and name lists", () => {
   assert.equal(initials(""), "?");
   assert.equal(initials("Eli (engineer)"), "E");
   assert.equal(initials("Fiona Reyes (finance lead)"), "FR");
+  // combining marks stay with their letter
+  assert.equal(initials("अनिल कुमार"), "अकु");
+  assert.equal(initials("E\u0301mile Zola"), "ÉZ");
+  assert.equal(initials("Jose\u0301 Pe\u0301rez"), "JP");
   assert.equal(nameList(["Ana"]), "Ana");
   assert.equal(nameList(["Ana", "Bob"]), "Ana and Bob");
   assert.equal(nameList(["Ana", "Bob", "Cleo"]), "Ana, Bob and Cleo");
@@ -139,4 +143,9 @@ test("formatMs", () => {
   assert.equal(formatMs(1234), "1.2 s");
   assert.equal(formatMs(12_400), "12 s");
   assert.equal(formatMs(125_000), "2 min 5 s");
+  // rounding carries into the next unit
+  assert.equal(formatMs(999.6), "1.0 s");
+  assert.equal(formatMs(9_960), "10 s");
+  assert.equal(formatMs(59_960), "1 min 0 s");
+  assert.equal(formatMs(119_600), "2 min 0 s");
 });

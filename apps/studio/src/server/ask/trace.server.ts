@@ -80,9 +80,17 @@ export class TraceClient {
     return r.trace_id;
   }
 
-  /** Append events to the trace, and narrow its audience first when `audience` (group ids) is given. */
-  async append(traceId: string, events: TraceEvent[], audience?: string[]): Promise<void> {
-    await this.send("PATCH", `/${encodeURIComponent(traceId)}`, { events, ...(audience !== undefined ? { audience } : {}) });
+  /**
+   * Append events to the trace. `audience` (group ids) narrows it and `name` names it, in the same write and before
+   * the events are added.
+   */
+  async append(traceId: string, events: TraceEvent[], set: { audience?: string[]; name?: string } = {}): Promise<void> {
+    await this.send("PATCH", `/${encodeURIComponent(traceId)}`, {
+      events,
+      // an empty audience means everyone in the space: never send one, it could only widen the trace
+      ...(set.audience?.length ? { audience: set.audience } : {}),
+      ...(set.name !== undefined ? { name: set.name } : {}),
+    });
   }
 
   private async send<T>(method: string, path: string, body: unknown): Promise<T> {

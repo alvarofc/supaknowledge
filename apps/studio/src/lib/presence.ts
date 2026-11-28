@@ -32,10 +32,12 @@ export function viewersFrom(state: Record<string, unknown[]>, selfId: string): V
 /** "AL" for "Ana López", "B" for "bob", "E" for "Eli (engineer)", "?" for nothing. */
 export function initials(name: string): string {
   // a parenthetical is a role or note, not part of the name; only letters and digits start a part
-  const parts = name.replace(/@.*$/, "").replace(/\([^)]*\)/g, " ").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const parts = name.replace(/@.*$/, "").replace(/\([^)]*\)/g, " ").split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
   if (!parts.length) return "?";
-  const first = [...(parts[0] ?? "")][0] ?? "";
-  const last = parts.length > 1 ? ([...parts.at(-1)!][0] ?? "") : "";
+  // a letter keeps its combining marks (Devanagari vowel signs, decomposed accents)
+  const lead = (part: string) => /^\P{M}\p{M}*/u.exec(part.normalize("NFC"))?.[0] ?? "";
+  const first = lead(parts[0] ?? "");
+  const last = parts.length > 1 ? lead(parts.at(-1)!) : "";
   return (first + last).toUpperCase() || "?";
 }
 

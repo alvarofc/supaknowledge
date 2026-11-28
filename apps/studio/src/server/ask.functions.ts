@@ -3,7 +3,8 @@ import { ASK_FLAG_KINDS, ASK_LIMITS, flagShare, isUuid, normalizePath } from "@/
 import type { AskFlagKind } from "@/lib/ask";
 import { FUNCTIONS_URL, SUPABASE_PUBLISHABLE_KEY } from "@/lib/env";
 import { errorMessage } from "@/lib/format";
-import { askAllowsAnonymous, askModel, askPerMinute } from "@/server/ask/config.server";
+import { askRefusesDemoVisitor } from "@/server/ask/access.server";
+import { askModel, askPerMinute } from "@/server/ask/config.server";
 import { McpClient } from "@/server/ask/mcp.server";
 import { readSettings } from "@/server/settings.server";
 import { spaceParams } from "@/server/shell.functions";
@@ -18,8 +19,10 @@ export const loadAsk = createServerFn({ method: "GET" })
     const ctx = await getSpaceContext(data.workspace, data.space);
     const model = askModel();
     const user = await getUser();
+    // the page only hides the form; /api/ask makes the same check, refuses when it fails and says why
+    const demoVisitor = user ? await askRefusesDemoVisitor(getSupabase(), user).catch(() => false) : false;
     return {
-      demoVisitor: Boolean(user?.isAnonymous) && !askAllowsAnonymous(),
+      demoVisitor,
       model: model.ok ? model.config.model : null,
       modelProblem: model.ok ? null : { reason: model.reason, message: model.message },
       recordTraces: readSettings(ctx.space.settings).ask.record_traces,
@@ -36,6 +39,8 @@ export interface FlagAnswerInput extends SpaceParams {
   answer: string;
   /** every concept the answer used */
   concepts: string[];
+  /** concepts the conversation's earlier answers used (the answer may repeat them) */
+  earlierConcepts: string[];
   traceId: string | null;
 }
 
@@ -48,7 +53,7 @@ function validateFlag(d: FlagAnswerInput): FlagAnswerInput {
   if (input.note.length > ASK_LIMITS.noteMax) throw new Error(`Notes can be at most ${ASK_LIMITS.noteMax.toLocaleString("en-US")} characters.`);
   if (input.conceptPath !== null && !normalizePath(input.conceptPath)) throw new Error("Unknown concept.");
   if (input.traceId !== null && !isUuid(input.traceId)) throw new Error("Bad trace id.");
-  if (typeof input.question !== "string" || typeof input.answer !== "string" || !Array.isArray(input.concepts)) throw new Error("Bad request");
+  if (typeof input.question !== "string" || typeof input.answer !== "string" || !Array.isArray(input.concepts) || !Array.isArray(input.earlierConcepts)) throw new Error("Bad request");
   return input;
 }
 
@@ -69,10 +74,11 @@ export const flagAnswer = createServerFn({ method: "POST" })
       publishableKey: SUPABASE_PUBLISHABLE_KEY,
     });
     const concepts = data.concepts.map(normalizePath).filter((p): p is string => Boolean(p)).slice(0, 50);
+    const earlier = data.earlierConcepts.map(normalizePath).filter((p): p is string => Boolean(p)).slice(0, 200);
     const conceptPath = data.conceptPath ? normalizePath(data.conceptPath) : null;
     let share: { answer: boolean; concepts: string[] };
     try {
-      share = await answerShare(ctx.space.id, concepts, conceptPath, data.traceId);
+      share = await answerShare(ctx.space.id, concepts, earlier, conceptPath, data.traceId);
     } catch (e) {
       return { ok: false, message: errorMessage(e) };
     }
@@ -110,11 +116,12 @@ export const flagAnswer = createServerFn({ method: "POST" })
 async function answerShare(
   spaceId: string,
   concepts: string[],
+  earlier: string[],
   conceptPath: string | null,
   traceId: string | null,
 ): Promise<{ answer: boolean; concepts: string[] }> {
   const supabase = getSupabase();
-  const paths = [...new Set([...concepts, ...(conceptPath ? [conceptPath] : [])])];
+  const paths = [...new Set([...concepts, ...earlier, ...(conceptPath ? [conceptPath] : [])])];
   const [{ data: rows, error: cErr }, { data: trace, error: tErr }] = await Promise.all([
     paths.length
       ? supabase.from("concepts").select("path, audience").eq("space_id", spaceId).in("path", paths)
@@ -123,5 +130,5 @@ async function answerShare(
   ]);
   if (cErr || tErr) throw cErr ?? tErr;
   const audienceOf = new Map((rows ?? []).map((r) => [r.path, r.audience ?? []]));
-  return flagShare(concepts, conceptPath, audienceOf, trace?.audience ?? []);
+  return flagShare(concepts, conceptPath, audienceOf, trace?.audience ?? [], earlier);
 }

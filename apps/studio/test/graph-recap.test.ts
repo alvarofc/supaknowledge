@@ -54,6 +54,9 @@ test("buildGraph draws every concept, collapses a <-> b into one edge and keeps 
   assert.equal(g.edges.filter((e) => e.kind === "link").length, 2);
   assert.equal(g.edges.filter((e) => e.kind === "cites").length, 3, "doc, trace and the concept citation; the unreadable ref is dropped");
   assert.equal(g.nodes.find((n) => n.id === "a")?.degree, 3);
+  // a concept that links to and cites the same concept keeps both edges
+  const both = buildGraph({ ...data, citations: [...data.citations, { concept: "a", ref_kind: "concept", ref: "b" }] }, {});
+  assert.deepEqual(both.edges.filter((e) => [e.source, e.target].sort().join() === "a,b").map((e) => e.kind).sort(), ["cites", "link"]);
 });
 
 test("buildGraph filters concepts and drops what no longer connects", () => {
@@ -87,6 +90,9 @@ test("month helpers clamp, shift and label months in UTC", () => {
   assert.equal(normalizeMonth(undefined, now), "2026-11");
   assert.equal(shiftMonth("2026-01", -1), "2025-12");
   assert.equal(shiftMonth("2026-12", 1), "2027-01");
+  // years Date.UTC() would read as 19xx are refused, and shifting never leaves the supported range
+  assert.equal(normalizeMonth("0050-01", now), "2026-11");
+  assert.equal(shiftMonth("1000-01", -1), "1000-01");
   assert.equal(monthLabel("2026-11"), "November 2026");
   assert.deepEqual(recentMonths("2026-02", 3), ["2026-02", "2026-01", "2025-12"]);
 });

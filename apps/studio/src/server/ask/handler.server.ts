@@ -1,8 +1,8 @@
 // POST /api/ask: answer one question as the signed-in person and stream the answer back as NDJSON (AskEvent).
 // Every read goes through the person's session: the MCP and traces functions get their access token, and the
 // space, its settings and concept audiences are read with the RLS-bound server client.
-import { STOPPED, askTraceExternalId, exposedConceptPaths, isUuid, modelHistory, traceAudience, usedConcepts, validateConversation } from "@/lib/ask";
-import type { AskEvent, AskTraceState } from "@/lib/ask";
+import { STOPPED, askTraceExternalId, exposedConceptPaths, isUuid, modelHistory, planTurnRecord, usedConcepts, validateConversation } from "@/lib/ask";
+import type { AskEvent, AskMessage, AskTraceState } from "@/lib/ask";
 import { FUNCTIONS_URL, SUPABASE_PUBLISHABLE_KEY } from "@/lib/env";
 import { errorMessage } from "@/lib/format";
 import { isSameOriginRequest } from "@/lib/safe-next";
@@ -10,14 +10,13 @@ import { readSettings } from "@/server/settings.server";
 import { getSupabase, getUser } from "@/server/supabase.server";
 import type { Supa } from "@/lib/supabase/client";
 import { askInstructions, runAsk } from "./agent.server";
-import { askAllowsAnonymous, askLimiter, askModel, mcpMeta } from "./config.server";
+import { askRefusesDemoVisitor } from "./access.server";
+import { askLimiter, askModel, mcpMeta } from "./config.server";
 import { McpClient, askTools } from "./mcp.server";
 import { TraceClient, turnEvents } from "./trace.server";
 
 const json = (body: unknown, status: number, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...headers } });
-
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 export async function handleAsk(request: Request): Promise<Response> {
   if (!isSameOriginRequest(request)) return json({ error: "Cross-site requests are refused." }, 403);
@@ -34,8 +33,14 @@ export async function handleAsk(request: Request): Promise<Response> {
 
   const user = await getUser();
   if (!user) return json({ error: "Your session expired. Sign in again." }, 401);
-  if (user.isAnonymous && !askAllowsAnonymous()) return json({ error: "Ask is not available to demo visitors. Connect your own agent with the MCP command on the inbox." }, 403);
   const supabase = getSupabase();
+  let refused: boolean;
+  try {
+    refused = await askRefusesDemoVisitor(supabase, user);
+  } catch (e) {
+    return json({ error: errorMessage(e) }, 503);
+  }
+  if (refused) return json({ error: "Ask is not available to demo visitors. Connect your own agent with the MCP command on the inbox." }, 403);
   const { data: ws } = await supabase.from("workspaces").select("id").eq("slug", workspace).maybeSingle();
   const { data: sp } = ws
     ? await supabase.from("spaces").select("id, settings").eq("workspace_id", ws.id).eq("slug", space).maybeSingle()
@@ -96,13 +101,9 @@ export async function handleAsk(request: Request): Promise<Response> {
       let traceId: string | null = null;
       if (recordTraces) {
         try {
-          traceId = await traces.ensure({
-            space: ref,
-            externalId,
-            // the first question names the conversation in Activity → Traces
-            ...(messages.length === 1 ? { name: `Ask: ${clip(question.content.replace(/\s+/g, " ").trim(), 80)}` } : {}),
-            metadata: { source: "studio-ask", model: config.model },
-          });
+          // no name yet: the trace is still readable by every reviewer of the space; recordTurn names it together
+          // with the audience the turn allows
+          traceId = await traces.ensure({ space: ref, externalId, metadata: { source: "studio-ask", model: config.model } });
           trace = { status: "recorded", traceId };
         } catch (e) {
           trace = { status: "failed", message: errorMessage(e) };
@@ -120,7 +121,7 @@ export async function handleAsk(request: Request): Promise<Response> {
         signal: request.signal,
       });
 
-      if (traceId) trace = await recordTurn(supabase, traces, spaceId, traceId, { content: question.content, at: askedAt }, run, config.model);
+      if (traceId) trace = await recordTurn(supabase, traces, spaceId, traceId, messages, { content: question.content, at: askedAt }, run, config.model);
       if (run.error) emit({ type: "error", message: run.error, trace });
       else emit({ type: "done", concepts: usedConcepts(run.calls), trace });
     } catch (e) {
@@ -141,40 +142,43 @@ export async function handleAsk(request: Request): Promise<Response> {
 /**
  * Append this turn to the conversation's trace. The trace's audience is narrowed to what the concepts the model saw
  * allow (see traceAudience), so restricted knowledge in a trace is only shown to reviewers in its audience. When no
- * audience fits, the turn is not recorded.
+ * audience fits, or an earlier turn of the conversation was not recorded, the turn is not recorded (planTurnRecord).
  */
 async function recordTurn(
   supabase: Supa,
   traces: TraceClient,
   spaceId: string,
   traceId: string,
+  messages: readonly AskMessage[],
   question: { content: string; at: string },
   run: Awaited<ReturnType<typeof runAsk>>,
   model: string,
 ): Promise<AskTraceState> {
   try {
     const paths = exposedConceptPaths(run.calls);
-    const [{ data: concepts, error: cErr }, { data: current, error: tErr }] = await Promise.all([
+    const [{ data: concepts, error: cErr }, { data: current, error: tErr }, { count, error: eErr }] = await Promise.all([
       paths.length
         ? supabase.from("concepts").select("path, audience").eq("space_id", spaceId).in("path", paths)
         : Promise.resolve({ data: [] as { path: string; audience: string[] }[], error: null }),
-      supabase.from("traces").select("audience").eq("id", traceId).maybeSingle(),
+      supabase.from("traces").select("audience, name").eq("id", traceId).maybeSingle(),
+      supabase.from("trace_events").select("id", { count: "exact", head: true }).eq("trace_id", traceId).eq("role", "user"),
     ]);
-    if (cErr || tErr) throw cErr ?? tErr;
-    const now = current?.audience ?? [];
-    const audience = traceAudience(
-      (concepts ?? []).map((c) => c.audience),
-      now,
-    );
-    if (audience === null) {
-      return { status: "skipped", message: "This answer used restricted knowledge from groups that do not overlap, so it was not sent to the curator." };
-    }
+    if (cErr || tErr || eErr) throw cErr ?? tErr ?? eErr;
+    if (!current || count === null) throw new Error("The conversation's trace could not be read.");
+    const plan = planTurnRecord({
+      conceptAudiences: (concepts ?? []).map((c) => c.audience),
+      traceAudience: current.audience,
+      recordedQuestions: count,
+      earlierQuestions: messages.slice(0, -1).filter((m) => m.role === "user").length,
+      traceNamed: Boolean(current.name),
+      question: question.content,
+    });
+    if (!plan.record) return { status: "skipped", message: plan.message };
     const events = turnEvents(question, run.timeline, { model });
     if (run.error && run.error !== STOPPED) {
       events.push({ role: "tool", tool_name: "exception", tool_output: run.error, is_error: true, at: new Date().toISOString() });
     }
-    const narrowed = audience.length && JSON.stringify(audience) !== JSON.stringify([...now].sort()) ? audience : undefined;
-    await traces.append(traceId, events, narrowed);
+    await traces.append(traceId, events, { audience: plan.audience, name: plan.name });
     return { status: "recorded", traceId };
   } catch (e) {
     return { status: "failed", message: errorMessage(e) };

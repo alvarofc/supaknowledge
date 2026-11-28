@@ -35,7 +35,8 @@ export interface Kpi {
   concept?: { space_slug: string; path: string };
 }
 
-const MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
+// years 1000 to 9999: Date.UTC() maps years 0 to 99 to 1900 to 1999, and shiftMonth() writes four-digit years
+const MONTH_RE = /^([1-9]\d{3})-(0[1-9]|1[0-2])$/;
 
 /** The current calendar month in UTC, as YYYY-MM. */
 export function currentMonth(now: Date = new Date()): string {
@@ -54,7 +55,8 @@ export function shiftMonth(month: string, delta: number): string {
   const m = MONTH_RE.exec(month);
   if (!m) return month;
   const total = Number(m[1]) * 12 + (Number(m[2]) - 1) + delta;
-  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, "0")}`;
+  const shifted = `${String(Math.floor(total / 12)).padStart(4, "0")}-${String((total % 12) + 1).padStart(2, "0")}`;
+  return MONTH_RE.test(shifted) ? shifted : month;
 }
 
 /** "November 2026". Always English and UTC, so server and browser render the same text. */

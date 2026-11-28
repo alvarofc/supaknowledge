@@ -76,11 +76,17 @@ function ActivityPage() {
 
 function Runs({ ctx, isAdmin, isReviewer, data }: { ctx: Ctx; isAdmin: boolean; isReviewer: boolean; data: RunsData }) {
   const { list, tasks, profiles } = data;
+  const isEditor = atLeast(ctx.role, "editor");
 
   return (
     <div className="flex flex-col gap-4">
-      <CuratorLive spaceId={ctx.space.id} base={ctx.base} runs={list} canRun={isReviewer} />
-      {list.length === 0 ? (
+      {/* curator runs and their live progress are for editors and up (RLS and Realtime Authorization) */}
+      {isEditor ? <CuratorLive key={ctx.space.id} spaceId={ctx.space.id} base={ctx.base} runs={list} canRun={isReviewer} /> : null}
+      {!isEditor ? (
+        <EmptyState framed icon={<Sparkles />} title="Curator runs are shown to editors and up">
+          Ask a space admin for the editor role to follow the curator here.
+        </EmptyState>
+      ) : list.length === 0 ? (
         <EmptyState framed icon={<Sparkles />} title="The curator has not run yet">
           Each run gathers open flags, new agent traces and changed source documents, clusters them by topic, researches each cluster
           and drafts proposals with citations. Runs appear here with their stats as they happen.

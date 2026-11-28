@@ -198,7 +198,7 @@ export function ForceGraph({
                 const on = lit ? lit.has(e.source) && lit.has(e.target) : true;
                 return (
                   <line
-                    key={`${e.source}-${e.target}`}
+                    key={`${e.kind}-${e.source}-${e.target}`}
                     x1={a.x}
                     y1={a.y}
                     x2={b.x}
@@ -227,7 +227,7 @@ export function ForceGraph({
                   opacity={dim ? 0.2 : 1}
                   className={cn("outline-none", href && "cursor-pointer")}
                   role={href ? "link" : undefined}
-                  tabIndex={href && n.type === "concept" ? 0 : undefined}
+                  tabIndex={href ? 0 : undefined}
                   aria-label={n.type === "concept" ? describeConcept(n) : `${EVIDENCE_LABEL[n.kind]}: ${n.label}`}
                   onPointerEnter={() => setHover(n.id)}
                   onPointerLeave={() => setHover((h) => (h === n.id ? null : h))}

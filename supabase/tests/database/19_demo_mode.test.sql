@@ -3,7 +3,7 @@
 -- what they left behind.
 begin;
 \ir _fixture.psql
-select plan(57);
+select plan(60);
 
 -- an anonymous Auth user, and the claims PostgREST passes for its session
 create function tests.mkanon(p text) returns uuid language plpgsql as $$
@@ -66,6 +66,7 @@ select is(public.join_demo() ->> 'space_id', tests.id('s1')::text, 'joining agai
 select throws_ok(format($$select public.join_demo(%L)$$, tests.id('s2')), 'P0002', null, 'a space that is not a demo cannot be joined');
 select is(public.my_space_role(tests.id('s2')), null, 'other workspaces stay invisible');
 select ok(private.is_oauth_client(), 'a visitor is a restricted principal (the OAuth-client rules apply)');
+select ok(public.am_demo_visitor(), 'an anonymous visitor is told they are a demo visitor');
 
 -- ---- reading and searching ---------------------------------------------------------------------------------
 select ok(exists (select 1 from public.concepts where id = tests.id('c_pub')), 'the visitor reads public knowledge');
@@ -112,6 +113,7 @@ select throws_ok($$select public.kf_demo_status(tests.id('s1'))$$, '42501', null
 -- a visitor who converted the anonymous account (is_anonymous false) stays restricted
 select tests.as_user('visitor');
 select ok(private.is_oauth_client(), 'a converted visitor is still a restricted principal');
+select ok(public.am_demo_visitor(), 'a converted visitor is told they are a demo visitor (Studio refuses them Ask)');
 select throws_ok($$select public.create_workspace('visitor-ws2', 'Mine')$$, '42501', null, 'a converted visitor cannot create a workspace');
 
 -- ---- the demo workspace stays free of spaces every member (every visitor) can read ------------------------
@@ -129,6 +131,7 @@ select ok(not exists (select 1 from public.spaces where workspace_id = tests.id(
 -- ordinary members are not affected
 select tests.as_user('s_reader');
 select ok(not private.is_oauth_client(), 'a normal reader is not a restricted principal');
+select ok(not public.am_demo_visitor(), 'a normal reader is not a demo visitor');
 
 -- ---- reset -------------------------------------------------------------------------------------------------
 -- a visitor whose anonymous user is deleted before the reset (their flag keeps created_by null)
