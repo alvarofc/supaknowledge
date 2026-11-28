@@ -13,6 +13,7 @@ server never blocks threads that record events. Flushes are serialized. After a 
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -61,7 +62,11 @@ def _mcp_text(result: Any) -> Any:
     if result is not None and not isinstance(result, (dict, list, str, int, float, bool)):
         dump = getattr(result, "model_dump", None)
         if callable(dump):
-            return dump()
+            # JSON mode: Python mode keeps AnyUrl, datetime... and the batch would fail to encode
+            try:
+                return dump(mode="json")
+            except TypeError:  # a model_dump without pydantic's `mode`
+                return json.loads(json.dumps(dump(), default=str))
         return str(result)
     return result
 

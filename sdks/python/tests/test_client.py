@@ -695,3 +695,44 @@ def test_trace_mcp_tool_records_supabase_calls_without_rows():
         ("mcp__supabase__apply_migration", True, "network down"),
     ]
     assert "bob@example.com" not in str(events)
+
+
+def test_trace_mcp_tool_dumps_model_results_in_json_mode():
+    import json
+    from datetime import datetime, timezone
+
+    bodies: list[dict] = []
+
+    class T:
+        def create(self, body: dict) -> dict:
+            json.dumps(body)  # what the transport does: a non-JSON value would fail the whole batch
+            bodies.append(body)
+            return {"trace_id": "t"}
+
+        def update(self, trace_id: str, body: dict) -> None:
+            json.dumps(body)
+            bodies.append(body)
+
+        def flag(self, **kw: Any) -> dict:
+            return {}
+
+    at = datetime(2026, 11, 28, tzinfo=timezone.utc)
+
+    class Model:  # pydantic-like: Python mode keeps the datetime, JSON mode makes it a string
+        content = None
+
+        def model_dump(self, mode: str = "python") -> dict:
+            return {"at": at.isoformat() if mode == "json" else at}
+
+    class Legacy:  # a model_dump without `mode`
+        content = None
+
+        def model_dump(self) -> dict:
+            return {"at": at}
+
+    t = TraceRecorder(T())
+    t.mcp_tool("other", "get_time", {}, Model())
+    t.mcp_tool("other", "get_time", {}, Legacy())
+    t.end()
+    outputs = [e["tool_output"] for b in bodies for e in b.get("events", [])]
+    assert outputs == [{"at": at.isoformat()}, {"at": str(at)}]
