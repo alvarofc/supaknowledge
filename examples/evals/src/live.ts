@@ -15,12 +15,14 @@ import { sleep } from "@supaknowledge/example-revenue-report/lib";
 import { type StepLike, stepToolCalls, traceRun, withSupaknowledge } from "@supaknowledge/mastra";
 import { Supaknowledge, type TraceRecorder } from "@supaknowledge/sdk";
 import { z } from "zod";
-import { type CuratorSummary, type EvalResults, summarize, TaskLog, type TaskRun } from "./harness.ts";
+import { type CuratorSummary, type EvalResults, isLoopbackUrl, summarize, TaskLog, type TaskRun } from "./harness.ts";
 import { evalBundle } from "./offline.ts";
 import { type AgentEnv, type EvalTask, TASKS } from "./tasks.ts";
 import { executeSql, listTables, runWarehouseQuery, WarehouseError } from "./worlds.ts";
 
 const URL = (process.env.SUPAKNOWLEDGE_URL ?? "http://127.0.0.1:54321").replace(/\/+$/, "");
+/** Set to 1 to run against a stack that is not on this machine (the eval creates users with a fixed password). */
+const ALLOW_REMOTE = process.env.KF_EVAL_ALLOW_REMOTE === "1";
 // Fallbacks are the Supabase CLI's public local-development defaults (printed by `supabase status`), not real secrets.
 const PUBLISHABLE_KEY = process.env.SUPAKNOWLEDGE_PUBLISHABLE_KEY ?? "sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH";
 const SECRET_KEY = process.env.SUPAKNOWLEDGE_SECRET_KEY ?? "sb_secret_N7UND0UgjKTVK-Uodkm0Hg_xSvEMPvz";
@@ -56,6 +58,10 @@ async function callFunction<T>(path: string, token: string, body?: unknown): Pro
 }
 
 async function preflight(): Promise<void> {
+  // the eval signs up email-confirmed users with a fixed password using the service key: never on a hosted project by accident
+  if (!isLoopbackUrl(URL) && !ALLOW_REMOTE) {
+    throw new EvalError(`refusing to run against ${URL}: live evals create users with a fixed password`, "Run it against the local stack, or set KF_EVAL_ALLOW_REMOTE=1 for a disposable project");
+  }
   const health = await fetch(`${URL}/auth/v1/health`, { headers: { apikey: PUBLISHABLE_KEY } }).catch(() => null);
   if (!health?.ok) throw new EvalError(`no Supaknowledge stack at ${URL}`, "Start it from the repository root: npx supabase start (or run the offline eval: npm run eval:offline)");
   const mcp = await fetch(`${URL}/functions/v1/mcp/.well-known/oauth-protected-resource`).catch(() => null);
@@ -249,7 +255,16 @@ async function scriptedTask(kf: Supaknowledge, task: EvalTask, phase: string, ta
   const trace = kf.trace({ name: task.title, externalId: `${tag}-${phase}-${task.id}`, metadata: { eval_phase: phase, task: task.id }, flushIntervalMs: 0 });
   trace.user(task.prompt);
   await trace.start();
-  const answer = await task.scripted(sdkEnv(kf, trace, log));
+  let answer: string;
+  try {
+    answer = await task.scripted(sdkEnv(kf, trace, log));
+  } catch (e) {
+    // one failing call is a failed task, like an agent error in modelTask, not the end of the run
+    const message = e instanceof Error ? e.message : String(e);
+    trace.tool({ name: "exception", output: message, isError: true });
+    const traceId = await trace.end({ outcome: "failure", metadata: { error: message } });
+    return log.result(task, `agent error: ${message}`, false, false, traceId);
+  }
   trace.assistant(answer);
   const success = task.check(answer);
   const corrected = !success && !!task.correction;
@@ -331,6 +346,8 @@ export async function resetLive(say: (l: string) => void = console.log): Promise
   if (ids.length) {
     const agents = must(await admin.from("agents").select("id").in("workspace_id", ids), "list agents") as { id: string }[];
     for (const a of agents) await remove(a.id);
+    // agent users are found through their workspace only: keep it while any of them could not be deleted
+    if (failed.length) throw new EvalError(`${failed.length} agent user(s) could not be deleted; the eval workspaces are kept so --reset can retry:\n${failed.join("\n")}`);
     must(await admin.from("workspaces").delete().in("id", ids), "delete workspaces");
   }
   // collect every eval user first: deleting while paging shifts later users onto pages already read

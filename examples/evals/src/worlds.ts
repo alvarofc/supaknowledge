@@ -49,10 +49,15 @@ export function executeSql(query: string): McpResult {
   const [schema, name] = ref.includes(".") ? ref.split(".") : ["public", ref];
   const table = TABLES.find((t) => t.schema === schema && t.name === name);
   if (!table) return error(`ERROR:  42P01: relation "${ref}" does not exist`);
-  for (const m of sql.matchAll(/\bstatus\s*=\s*'([^']*)'/gi)) {
-    if (!STATUS_LABELS.includes(m[1]!)) return error(`ERROR:  22P02: invalid input value for enum billing.subscription_status: "${m[1]}"`);
+  const statuses = [...sql.matchAll(/\b(?:\w+\.)?status\s*=\s*'([^']*)'/gi)].map((m) => m[1]!);
+  for (const s of statuses) {
+    if (!STATUS_LABELS.includes(s)) return error(`ERROR:  22P02: invalid input value for enum billing.subscription_status: "${s}"`);
   }
-  if (table.name === "subscriptions" && /'live'/.test(sql)) {
+  // only `status = '<label>'` filters are simulated: any other predicate would get a wrong answer, so it is refused
+  const where = /\bwhere\b(.*?)(?=\bgroup\s+by\b|\border\s+by\b|\bhaving\b|\blimit\b|;|$)/i.exec(sql)?.[1] ?? "";
+  const rest = where.replace(/\b(?:\w+\.)?status\s*=\s*'[^']*'/gi, "").replace(/\band\b/gi, "").replace(/[\s()]/g, "");
+  if (rest) return error("ERROR:  0A000: the simulated app database only filters on status = '<label>'");
+  if (table.name === "subscriptions" && statuses.includes("live")) {
     return rows(/group by/i.test(sql) ? LIVE_BY_PLAN : [{ active: ACTIVE_SUBSCRIPTIONS }]);
   }
   return rows([]);

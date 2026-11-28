@@ -133,3 +133,14 @@ export function writeResults(path: string, results: EvalResults): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, JSON.stringify(results, null, 2) + "\n");
 }
+
+/** Is the URL on this machine (localhost, 127.0.0.0/8, ::1)? */
+export function isLoopbackUrl(url: string): boolean {
+  let host: string;
+  try {
+    host = new globalThis.URL(url).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host);
+}

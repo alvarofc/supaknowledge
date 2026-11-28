@@ -120,6 +120,10 @@ A live run is one sample: models are not deterministic, so repeat it before draw
 stack (users, a workspace, traces, proposals) until you run `--reset`. Search results for changed concepts use
 full-text search until the embed worker has re-embedded them (the `kf-embed` cron job runs every 10 seconds).
 
+Live mode signs up email-confirmed users with a fixed password using the secret key, so it refuses a
+`SUPAKNOWLEDGE_URL` that is not on this machine (localhost, 127.0.0.1, ::1). Set `KF_EVAL_ALLOW_REMOTE=1` to run it
+against a disposable hosted project.
+
 ## Options
 
 | Option | |

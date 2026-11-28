@@ -65,6 +65,12 @@ export function mentionsAmount(text: string, n: number): boolean {
 const REGION_TOTALS: [string, number][] = [["NA", 2_140_000], ["EMEA", 1_310_000], ["APAC", 640_000], ["LATAM", 210_000]];
 const NOVEMBER_TOTAL = REGION_TOTALS.reduce((n, [, v]) => n + v, 0);
 
+/** The lines of an answer that name a region as a word (`NA` is not found inside `EMEA`). */
+export function linesNaming(text: string, region: string): string[] {
+  const re = new RegExp(`(^|[^A-Za-z0-9])${region}($|[^A-Za-z0-9])`);
+  return text.split("\n").filter((l) => re.test(l));
+}
+
 function firstLine(text: string): string {
   return text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
 }
@@ -117,7 +123,7 @@ export const TASKS: EvalTask[] = [
     id: "revenue-by-region",
     title: "November revenue by region",
     prompt: "What was Acme's recognized revenue by region in November 2026? Query the warehouse.",
-    check: (a) => REGION_TOTALS.every(([region, v]) => a.includes(region) && mentionsAmount(a, v)),
+    check: (a) => REGION_TOTALS.every(([region, v]) => linesNaming(a, region).some((l) => mentionsAmount(l, v))),
     async scripted(env) {
       const rows = await revenueByRegion(env);
       if (!rows) return "I could not query November revenue by region.";

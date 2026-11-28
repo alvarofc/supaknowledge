@@ -43,6 +43,10 @@ export function curatorLine(r: EvalResults): string {
     `${count((p) => p.status === "pending" && !p.escalation)} pending`,
     `${count((p) => p.escalation && p.status === "pending")} escalations pending`,
   ];
+  // every other status (conflicted, rejected, superseded, approved but not applied) gets its own part
+  const rest = new Map<string, number>();
+  for (const p of ps) if (!p.auto_applied && p.status !== "applied" && p.status !== "pending") rest.set(p.status, (rest.get(p.status) ?? 0) + 1);
+  for (const [status, n] of [...rest].sort(([a], [b]) => a.localeCompare(b))) parts.push(`${n} ${status}`);
   const noChange = Number(r.curator.stats.no_change ?? 0);
   return `curator run ${r.curator.run_status}: ${ps.length} proposal(s), ${parts.join(", ")}${noChange ? `; ${noChange} draft(s) proposed no change` : ""}`;
 }
