@@ -1,7 +1,7 @@
 -- kf_record_schema_drift(): schema drift flags from a `schema` source (migration 20261127000100).
 begin;
 \ir _fixture.psql
-select plan(22);
+select plan(27);
 
 select tests.as_postgres();
 -- no active run, so a drift can start one
@@ -105,6 +105,25 @@ select is(public.kf_record_schema_drift(tests.id('src_schema_eng'), tests.drift(
   'restricted source, public concept');
 select is((select audience from public.flags where concept_id = tests.id('c_orders') and evidence #>> '{schema_drift,key}' = 'column:public.orders.y'),
   array[tests.id('g_eng')], 'the flag takes the source audience');
+
+-- dedupe is per source: another database reporting the same identifier opens its own flag
+select is(public.kf_record_schema_drift(tests.id('src_schema_eng'), tests.drift('c_orders', 'column:public.orders.status')), 1,
+  'the same concept and identifier from another schema source is a new flag');
+select is(public.kf_record_schema_drift(tests.id('src_schema_eng'), tests.drift('c_orders', 'column:public.orders.status')), 0,
+  'and is deduped within that source');
+
+-- the cited document: only a live document of this source; without one the flag still opens
+select is((select evidence #>> '{schema_drift,document_id}' from public.flags
+            where evidence #>> '{schema_drift,source_id}' = tests.id('src_schema_eng')::text and evidence #>> '{schema_drift,key}' = 'column:public.orders.status'),
+  null, 'a document of another source is never cited');
+select tests.as_postgres();
+update public.source_documents set deleted_at = now() where id = tests.id('doc_orders');
+select tests.as_service();
+select is(public.kf_record_schema_drift(tests.id('src_schema'), tests.drift('c_orders', 'table:public.orders')), 1,
+  'a flag whose document is gone still opens');
+select is((select evidence #>> '{schema_drift,document_id}' from public.flags
+            where evidence #>> '{schema_drift,source_id}' = tests.id('src_schema')::text and evidence #>> '{schema_drift,key}' = 'table:public.orders'),
+  null, 'a deleted document is not cited');
 
 select * from finish();
 rollback;
