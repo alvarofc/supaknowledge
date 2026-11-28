@@ -262,10 +262,104 @@ function firstLine(s: string, re: RegExp): string {
   return line.trim();
 }
 
+// Error text is kept only in forms Postgres itself produces, after redaction. Anything else (a RAISE EXCEPTION
+// message, a custom DETAIL or HINT, a format this file does not know) can carry any value, so it fails closed: the
+// SQLSTATE and condition stay and the text is replaced by GENERIC_MESSAGE.
+
+/** Built-in messages (after redactErrorText) whose quoted parts are identifiers, types or `"?"`. */
+const SAFE_MESSAGES: RegExp[] = [
+  /^duplicate key value violates unique constraint "[^"\n]*"$/,
+  /^null value in column "[^"\n]*"(?: of relation "[^"\n]*")? violates not-null constraint$/,
+  /^insert or update on table "[^"\n]*" violates foreign key constraint "[^"\n]*"$/,
+  /^update or delete on table "[^"\n]*" violates foreign key constraint "[^"\n]*" on table "[^"\n]*"$/,
+  /^new row for relation "[^"\n]*" violates check constraint "[^"\n]*"$/,
+  /^conflicting key value violates exclusion constraint "[^"\n]*"$/,
+  /^no partition of relation "[^"\n]*" found for row$/,
+  /^invalid input syntax for (?:type )?[\w ]+(?:: "\?")?$/,
+  /^invalid input value for enum [^:\n"]+: "\?"$/,
+  /^malformed \w+ literal: "\?"$/,
+  /^date\/time field value out of range: "\?"$/,
+  /^value "\?" is out of range for type [\w ]+$/,
+  /^invalid value for parameter "[^"\n]*": "\?"$/,
+  /^value too long for type [\w ]+(?:\(\d+\))?$/,
+  /^(?:integer|smallint|bigint) out of range$/,
+  /^numeric field overflow$/,
+  /^division by zero$/,
+  /^(?:syntax error|unterminated quoted string|unterminated dollar-quoted string|unterminated quoted identifier|trailing junk after numeric literal) at or near "[^"\n]*"$/,
+  /^syntax error at end of input$/,
+  /^(?:relation|schema|type|function|index|role) "[^"\n]*" already exists$/,
+  /^column "[^"\n]*" of relation "[^"\n]*" already exists$/,
+  /^column reference "[^"\n]*" is ambiguous$/,
+  /^missing FROM-clause entry for table "[^"\n]*"$/,
+  /^column "[^"\n]*" must appear in the GROUP BY clause or be used in an aggregate function$/,
+  /^column "[^"\n]*" is of type [\w ]+(?:\[\])? but expression is of type [\w ]+(?:\[\])?$/,
+  /^more than one row returned by a subquery used as an expression$/,
+  /^aggregate functions are not allowed in [\w ]+$/,
+  /^cannot execute [A-Z ]+ in a read-only transaction$/,
+  /^canceling statement due to (?:statement|lock|idle-in-transaction session) timeout$/,
+  /^deadlock detected$/,
+  /^could not serialize access due to [\w ]+$/,
+];
+
+/** Built-in DETAIL lines (after redactErrorText). */
+const SAFE_DETAILS: RegExp[] = [
+  /^Key \([^)\n]*\)=\(\?\) (?:already exists|is not present in table "[^"\n]*"|is still referenced from table "[^"\n]*")\.$/,
+  /^(?:Partition key of the failing row|Failing row) contains \(\?\)\.$/,
+  /^Token "\?" is invalid\.$/,
+];
+
+/** Built-in HINT lines. */
+const SAFE_HINTS: RegExp[] = [
+  /^Perhaps you meant to reference the (?:column|table alias) "[^"\n]*"(?: or the column "[^"\n]*")?\.$/,
+  /^There is (?:a column named "[^"\n]*" in table "[^"\n]*"|an entry for table "[^"\n]*"), but it cannot be referenced from this part of the query\.$/,
+  /^No (?:function|operator|procedure) matches the given name and argument types\. You might need to add explicit type casts\.$/,
+  /^Could not choose a best candidate (?:function|operator)\. You might need to add explicit type casts\.$/,
+  /^You will need to rewrite or cast the expression\.$/,
+];
+
+/** Names of common SQLSTATEs, for the message of an error whose text is not kept. */
+const SQLSTATE_NAMES: Record<string, string> = {
+  P0001: "raise_exception",
+  P0002: "no_data_found",
+  P0003: "too_many_rows",
+  P0004: "assert_failure",
+  "23505": "unique_violation",
+  "23503": "foreign_key_violation",
+  "23502": "not_null_violation",
+  "23514": "check_violation",
+  "22P02": "invalid_text_representation",
+  "22001": "string_data_right_truncation",
+  "22003": "numeric_value_out_of_range",
+  "22012": "division_by_zero",
+  "40001": "serialization_failure",
+  "40P01": "deadlock_detected",
+  "57014": "query_canceled",
+};
+
+function genericMessage(code: string | null): string {
+  if (!code) return "Postgres error (message text omitted)";
+  const name = SQLSTATE_NAMES[code];
+  return `Postgres error ${code}${name ? ` (${name})` : ""} (message text omitted)`;
+}
+
+/** SQLSTATE class P0 is PL/pgSQL: RAISE and ASSERT, whose text is whatever the function author wrote. */
+function userDefinedCode(code: string | null): boolean {
+  return !!code && code.startsWith("P0");
+}
+
+function safeLine(s: string | undefined, allowed: RegExp[]): string | undefined {
+  if (!s) return undefined;
+  const t = redactErrorText(s.trim());
+  return t.length <= 300 && allowed.some((re) => re.test(t)) ? t : undefined;
+}
+
 /**
  * Parse a Postgres error out of a tool result (a string, JSON, `{ error: { message } }`, PostgREST's
  * `{ code, message, details, hint }` or an MCP `content` array). Returns null when there is no recognisable
- * Postgres error. Messages are redacted (see redactErrorText) and clipped.
+ * Postgres error. Text fails closed: the message, detail and hint are kept (values redacted, see
+ * redactErrorText) only when they are in a form Postgres produces; otherwise the message names the SQLSTATE only
+ * and detail and hint are left out. A message that looks like a known error but carries a different SQLSTATE
+ * (`RAISE EXCEPTION 'column "x" does not exist'` is P0001) is not trusted either.
  */
 export function parsePgError(output: unknown): PgError | null {
   const c: Collected = { texts: [] };
@@ -279,33 +373,41 @@ export function parsePgError(output: unknown): PgError | null {
   }
   let condition: PgCondition | null = null;
   let identifiers: PgIdentifiers = {};
-  let message = "";
+  let message: string | null = null;
   for (const [re, cond, ids] of PATTERNS) {
     const m = re.exec(text);
     if (!m) continue;
     // a bare "permission denied" only counts as a Postgres error when a SQLSTATE says so
     if (cond === "insufficient_privilege" && !Object.keys(ids(m)).length && code !== "42501") continue;
+    // the text matches, but the SQLSTATE says something else raised it (a RAISE EXCEPTION imitating the message)
+    if (code && code !== DEFAULT_CODES[cond]) continue;
     condition = cond;
     identifiers = ids(m);
-    message = firstLine(text.slice(Math.max(0, text.lastIndexOf("\n", m.index) + 1)), re);
+    // only the matched part: the rest of the line is not part of the known message
+    message = redactErrorText(cond === "invalid_enum_value" ? `${m[0]} "?"` : m[0]);
     break;
   }
   if (!condition) {
     if (!code) return null;
     condition = CONDITION_CODES[code] ?? "other";
-    message = firstLine(text, /ERROR|error/);
+    if (!userDefinedCode(code)) {
+      const line = firstLine(text, /ERROR|error/).replace(/^(?:\{?"?error"?:?\s*)?(?:Failed to run sql query:\s*)?(?:ERROR|FATAL):\s+(?:[0-9A-Z]{5}:\s*)?/i, "");
+      message = safeLine(line, SAFE_MESSAGES) ?? null;
+    }
   }
-  const hint = c.hint ?? /HINT:\s+([^\n]+)/.exec(text)?.[1];
-  const detail = c.detail ?? /DETAIL:\s+([^\n]+)/.exec(text)?.[1];
+  // detail and hint are only trusted alongside a message that was
+  const trusted = message !== null;
+  const hint = trusted ? safeLine(c.hint ?? /HINT:\s+([^\n]+)/.exec(text)?.[1], SAFE_HINTS) : undefined;
+  const detail = trusted ? safeLine(c.detail ?? /DETAIL:\s+([^\n]+)/.exec(text)?.[1], SAFE_DETAILS) : undefined;
   const suggestion = hint ? /Perhaps you meant to reference the column "([^"]+)"/i.exec(hint)?.[1] : undefined;
   if (suggestion) identifiers.suggestion = suggestion;
-  message = message.replace(/^(?:\{?"?error"?:?\s*)?(?:Failed to run sql query:\s*)?(?:ERROR|FATAL):\s+(?:[0-9A-Z]{5}:\s*)?/i, "");
+  const finalCode = code ?? DEFAULT_CODES[condition] ?? null;
   return {
-    code: code ?? DEFAULT_CODES[condition] ?? null,
+    code: finalCode,
     condition,
-    message: clip(redactErrorText(message), 300),
-    ...(detail ? { detail: clip(redactErrorText(detail.trim()), 300) } : {}),
-    ...(hint ? { hint: clip(redactErrorText(hint.trim()), 300) } : {}),
+    message: message !== null ? clip(message, 300) : genericMessage(finalCode),
+    ...(detail ? { detail } : {}),
+    ...(hint ? { hint } : {}),
     identifiers,
     knowledge: KNOWLEDGE_CONDITIONS.has(condition),
   };
