@@ -450,6 +450,10 @@ async function deploy(ctx: Ctx, opts: DeployOpts): Promise<void> {
       info(`KF_PUBLIC_URL: keeping the project's custom value${publicUrlKnown ? ` (${publicUrl})` : ""} (pass --public-url to change it)`);
     } else set.set("KF_PUBLIC_URL", publicUrl);
     for (const s of fileSel?.upload ?? []) set.set(s.name, s.value);
+    // KF_DEMO decides whether the functions accept anonymous sessions: an empty value in the env file turns a demo
+    // that is on off, rather than being skipped like other empty settings
+    const demoCleared = !!fileSel?.empty.includes("KF_DEMO") && existing.has("KF_DEMO");
+    if (demoCleared) set.set("KF_DEMO", "false");
     if (taskBudget) set.set("KF_CURATOR_TASK_BUDGET_MS", taskBudget);
     else if (!set.has("KF_CURATOR_TASK_BUDGET_MS")) {
       if (existing.has("KF_CURATOR_TASK_BUDGET_MS")) info("KF_CURATOR_TASK_BUDGET_MS: keeping the project's value");
@@ -461,7 +465,9 @@ async function deploy(ctx: Ctx, opts: DeployOpts): Promise<void> {
     if (fileSel) {
       const rel = relative(io.cwd, envFile!) || envFile!;
       for (const i of fileSel.ignored) info(`ignored ${i.name} from ${rel}: ${i.reason}`);
-      if (fileSel.empty.length) info(`empty in ${rel} (not uploaded): ${fileSel.empty.join(", ")}`);
+      const skipped = fileSel.empty.filter((n) => !(demoCleared && n === "KF_DEMO"));
+      if (skipped.length) info(`empty in ${rel} (not uploaded): ${skipped.join(", ")}`);
+      if (demoCleared) info(`KF_DEMO is empty in ${rel}: setting KF_DEMO=false, so the functions refuse anonymous sessions again`);
     }
     modelConfigured = set.has("KF_LLM_MODEL") || existing.has("KF_LLM_MODEL");
     if (!modelConfigured) warn("no KF_LLM_MODEL on the project or in --env-file: the curator needs a model (docs/curator.md#model-configuration)");

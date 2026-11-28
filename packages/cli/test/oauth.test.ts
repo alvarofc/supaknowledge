@@ -210,9 +210,17 @@ describe("kf deploy --login", () => {
   it("refuses conflicting options before any request", async () => {
     const h = harness();
     h.env = env;
-    for (const args of [["--org", "acme"], ["--login", "--access-token-stdin"], ["--login", "--create-project", "x", "--dry-run"], ["--login", "--region", "us-east-1"]]) {
-      const r = await h.run("deploy", "--project-ref", REF, ...args);
+    // the --login cases run without --project-ref, so each one reaches its own check
+    const cases: [string[], RegExp][] = [
+      [["--project-ref", REF, "--org", "acme"], /need --login/],
+      [["--login", "--access-token-stdin"], /either --login or --access-token-stdin/],
+      [["--login", "--create-project", "x", "--dry-run"], /--dry-run cannot preview a project/],
+      [["--login", "--region", "us-east-1"], /--region needs --create-project/],
+    ];
+    for (const [args, message] of cases) {
+      const r = await h.run("deploy", ...args);
       assert.equal(r.code, 2, args.join(" "));
+      assert.match(r.stderr, message, args.join(" "));
     }
     assert.equal((await h.run("deploy")).code, 2, "no --project-ref and no --login");
     assert.equal(h.calls.length, 0);

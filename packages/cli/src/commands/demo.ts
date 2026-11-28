@@ -100,7 +100,7 @@ export function registerDemo(program: Command, run: Runner): void {
 
   demo
     .command("disable")
-    .description("close the demo: reset it, then remove the space from the demo list")
+    .description("close the demo: reset it, then remove the space from the demo list (auto-apply stays off; turn it on in Settings → Curator)")
     .action(
       run(async (ctx: Ctx) => {
         const sp = await ctx.space();
