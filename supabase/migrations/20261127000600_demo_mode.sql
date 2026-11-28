@@ -13,7 +13,9 @@
 --     existing OAuth-client rule applies (no administration, no workspaces, members, groups, grants, spaces,
 --     sources, secrets or agents; no proposals, approvals, rejections, verifications or reverts). On top of that
 --     they cannot send traces, and their flags are size-limited and rate-limited (per visitor per hour, per demo
---     space per day). Readers see only knowledge without an audience, their own flags and their own usage.
+--     space per day). Readers see only knowledge without an audience, their own flags and their own usage. They
+--     are workspace members only so that the knowledge policies apply: they do not see the workspace's members,
+--     groups, group members, agents, space grants or other people's profiles.
 --   * `kf_demo_reset()` (and the nightly cron `kf-demo-reset`) deletes visitor flags, traces and usage, proposals
 --     that were not applied since the demo was enabled, visitor memberships, and the anonymous visitor users.
 --     Enabling the demo turns auto-apply off in the space, so knowledge only changes through the operator
@@ -104,6 +106,33 @@ drop policy if exists "trace_events: no demo visitor insert" on public.trace_eve
 create policy "trace_events: no demo visitor insert" on public.trace_events as restrictive for insert to authenticated
   with check (not (select private.is_demo_visitor()));
 
+-- ---------------------------------------------------------------------------------------------------------
+-- demo visitors do not see who else is in the workspace
+-- ---------------------------------------------------------------------------------------------------------
+-- The membership join_demo() adds passes every "members read" policy of the workspace. These restrictive policies
+-- leave a demo visitor their own membership rows and profile, and nothing else of the people and agents there.
+drop policy if exists "workspace_members: demo visitors read own" on public.workspace_members;
+create policy "workspace_members: demo visitors read own" on public.workspace_members as restrictive for select to authenticated
+  using (not (select private.is_demo_visitor()) or user_id = (select auth.uid()));
+drop policy if exists "space_members: demo visitors read own" on public.space_members;
+create policy "space_members: demo visitors read own" on public.space_members as restrictive for select to authenticated
+  using (not (select private.is_demo_visitor()) or user_id = (select auth.uid()));
+drop policy if exists "group_members: demo visitors read own" on public.group_members;
+create policy "group_members: demo visitors read own" on public.group_members as restrictive for select to authenticated
+  using (not (select private.is_demo_visitor()) or user_id = (select auth.uid()));
+drop policy if exists "groups: no demo visitor read" on public.groups;
+create policy "groups: no demo visitor read" on public.groups as restrictive for select to authenticated
+  using (not (select private.is_demo_visitor()));
+drop policy if exists "space_group_grants: no demo visitor read" on public.space_group_grants;
+create policy "space_group_grants: no demo visitor read" on public.space_group_grants as restrictive for select to authenticated
+  using (not (select private.is_demo_visitor()));
+drop policy if exists "agents: no demo visitor read" on public.agents;
+create policy "agents: no demo visitor read" on public.agents as restrictive for select to authenticated
+  using (not (select private.is_demo_visitor()));
+drop policy if exists "profiles: demo visitors read own" on public.profiles;
+create policy "profiles: demo visitors read own" on public.profiles as restrictive for select to authenticated
+  using (not (select private.is_demo_visitor()) or id = (select auth.uid()));
+
 -- flags from demo visitors: size limits and rate limits (private.rate_events is pruned daily by
 -- util.cleanup_invitations(), which keeps the last day). One transaction-scoped lock serializes demo flags, so
 -- concurrent requests cannot all pass the counts before any of them records its event.
@@ -146,6 +175,16 @@ create trigger flags_demo_limit before insert on public.flags
 -- ---------------------------------------------------------------------------------------------------------
 -- joining
 -- ---------------------------------------------------------------------------------------------------------
+-- Transaction-scoped advisory lock keys. Per demo space: join_demo() holds it shared, the reset (and so disable)
+-- exclusive, so a visitor cannot join between the reset reading the visitor list and its commit, nor after
+-- kf_demo_disable() removed the space. Per workspace: kf_demo_enable() holds it exclusive and the space guard below
+-- shared, so a space opened to every member and a demo enabled at the same time cannot both pass their checks.
+create or replace function private.demo_lock_key(p_kind text, p_id uuid) returns bigint
+language sql immutable set search_path = '' as $$
+  select hashtextextended('supaknowledge.demo.' || p_kind || ':' || p_id::text, 0);
+$$;
+revoke execute on function private.demo_lock_key(text, uuid) from public, anon, authenticated;
+
 create or replace function private.demo_workspace_error(p_space uuid) returns text
 language sql stable security definer set search_path = '' as $$
   select case when exists (
@@ -161,6 +200,9 @@ revoke execute on function private.demo_workspace_error(uuid) from public, anon,
 create or replace function private.guard_demo_workspace() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
+  if new.visibility = 'workspace' or (tg_op = 'UPDATE' and new.workspace_id is distinct from old.workspace_id) then
+    perform pg_advisory_xact_lock_shared(private.demo_lock_key('workspace', new.workspace_id));
+  end if;
   if new.visibility = 'workspace' and exists (
        select 1 from private.demo_spaces d join public.spaces s on s.id = d.space_id
         where s.workspace_id = new.workspace_id and s.id <> new.id) then
@@ -187,6 +229,7 @@ create or replace function public.join_demo(p_space uuid default null) returns j
 language plpgsql volatile security definer set search_path = '' as $$
 declare
   v_uid uuid := (select auth.uid());
+  v_space_id uuid;
   v_space public.spaces;
   v_ws public.workspaces;
   v_err text;
@@ -197,10 +240,15 @@ begin
   if coalesce((select auth.jwt()) ->> 'is_anonymous', '') <> 'true' then
     raise exception 'only anonymous demo sessions can join the demo; sign out first' using errcode = '42501';
   end if;
-  select s.* into v_space from public.spaces s
-   where s.id = (select d.space_id from private.demo_spaces d
-                  where p_space is null or d.space_id = p_space
-                  order by d.enabled_at limit 1);
+  select d.space_id into v_space_id from private.demo_spaces d
+   where p_space is null or d.space_id = p_space
+   order by d.enabled_at limit 1;
+  if v_space_id is not null then
+    -- waits for a reset or disable of this space in progress; the check below then sees whether it is still a demo
+    perform pg_advisory_xact_lock_shared(private.demo_lock_key('space', v_space_id));
+    select s.* into v_space from public.spaces s
+     where s.id = v_space_id and exists (select 1 from private.demo_spaces d where d.space_id = v_space_id);
+  end if;
   if v_space.id is null then
     raise exception 'no demo space is configured' using errcode = 'P0002';
   end if;
@@ -248,6 +296,7 @@ begin
   if not private.demo_operator(p_space) then
     raise exception 'workspace owner required' using errcode = '42501';
   end if;
+  perform pg_advisory_xact_lock(private.demo_lock_key('workspace', (select s.workspace_id from public.spaces s where s.id = p_space)));
   v_err := private.demo_workspace_error(p_space);
   if v_err is not null then
     raise exception '%', v_err using errcode = '42501';
@@ -296,6 +345,8 @@ declare
   n_flags int; n_proposals int; n_traces int; n_usage int; n_users int;
   v_out jsonb;
 begin
+  -- joins of this space wait until the reset commits (see private.demo_lock_key)
+  perform pg_advisory_xact_lock(private.demo_lock_key('space', p_space));
   select * into d from private.demo_spaces s where s.space_id = p_space for update;
   if not found then
     raise exception 'not a demo space' using errcode = 'P0002';

@@ -6,7 +6,7 @@ JWT. Edge Functions do not re-implement permissions; they call the database as t
 and the CLI only hide buttons.
 
 The model was designed in [DESIGN.md §5a](DESIGN.md#5a-access-control-supabase-auth--rls) and is pinned down by
-879 pgTAP tests ([below](#tests)).
+921 pgTAP tests ([below](#tests)).
 
 ## Principals
 
@@ -206,8 +206,10 @@ the space with `kf_demo_enable()` (`kf demo enable`); Studio's **Try the demo** 
 
 - `private.is_oauth_client()` is also true for demo visitors (an anonymous session, or a user who joined through
   `join_demo()` and later converted the account, also after a reset), so every rule above for OAuth clients applies
-  to them. On top of
-  that they cannot send traces.
+  to them. On top of that they cannot send traces.
+- Visitors are workspace members only so that the knowledge policies apply. Restrictive read policies leave them
+  their own `workspace_members`, `space_members` and `group_members` rows and their own profile; they see no groups,
+  group grants, agents or other people's profiles.
 - Flags from visitors are limited per visitor per hour and per demo space per day (`PT429` beyond that), and their
   text is length-limited.
 - `kf_demo_enable()` refuses a workspace that has another space every member can read (visitors are workspace
@@ -216,7 +218,11 @@ the space with `kf_demo_enable()` (`kf demo enable`); Studio's **Try the demo** 
 - `kf_demo_reset()` (`kf demo reset`, and the nightly cron `kf-demo-reset`) deletes visitor flags, traces and usage,
   unapplied proposals created since the demo was enabled, visitor memberships and the anonymous users. A visitor
   who converted the account keeps it, without the memberships. The reset writes one `demo.reset` audit row with
-  the counts and removes the per-visitor membership rows.
+  the counts and removes the per-visitor membership rows. `kf_demo_disable()` (`kf demo disable`) runs the same
+  reset, then removes the space from the demo list; auto-apply stays off.
+- `join_demo()` holds a per-space advisory lock shared and the reset holds it exclusive, so a visitor cannot join
+  while a reset or disable of the space is running and stay behind it. `kf_demo_enable()` and the space trigger do
+  the same per workspace.
 - The Edge Functions refuse anonymous sessions with HTTP 403 unless `KF_DEMO=true` is set on them.
 
 ## Agent keys
@@ -319,7 +325,7 @@ material; every test file runs inside a transaction that is rolled back.
 | `16_schema_drift.test.sql` | 22 | Schema drift: `kf_record_schema_drift()` is service-role only, only flags without an author keep the `schema_drift` evidence marker, keeps one live drift flag per concept and identifier, gives the flag the narrower of the concept and source audiences and opens none when they don't overlap |
 | `17_realtime.test.sql` | 39 | Realtime Authorization: presence on `proposal:<id>` follows proposal visibility (audiences, roles, workspaces), never agents or OAuth client tokens, no broadcast; curator progress on `curator:<space>` for editors and up, sent only through `kf_curator_progress()` (service role, validated events) |
 | `18_graph_recap.test.sql` | 38 | `knowledge_graph()` and `knowledge_recap()` run as the caller: restricted concepts, flags, proposals and evidence are neither drawn nor counted for people outside their audience or role |
-| `19_demo_mode.test.sql` | 45 | Public demo: only workspace owners enable it, anonymous visitors join as readers, read unrestricted knowledge, flag within the limits, and cannot create workspaces, send traces, add sources, run the curator, verify, invite, change settings or reset; converted visitors stay restricted; the reset clears visitor data |
+| `19_demo_mode.test.sql` | 83 | Public demo: only workspace owners enable and disable it, anonymous visitors join as readers, read unrestricted knowledge, flag within the limits, and cannot see the workspace's members, groups, agents or profiles, create workspaces, send traces, add sources, run the curator, verify, invite, change settings or reset; converted visitors stay restricted; joins, resets and disabling are serialized; the reset and disabling clear visitor data |
 
 Run them against a running local stack:
 
