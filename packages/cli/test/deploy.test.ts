@@ -26,7 +26,7 @@ const CONFIG_JSONC = `{
       "KF_INTERNAL_SECRET": "env(KF_INTERNAL_SECRET)",
     },
   },
-  "functions": { "mcp": { "verify_jwt": false }, "embed": { "verify_jwt": false } },
+  "functions": { "mcp": { "verify_jwt": false }, "embed": { "verify_jwt": false }, "oauth-broker": { "verify_jwt": false } },
 }
 `;
 
@@ -231,6 +231,10 @@ describe("deploy helpers", () => {
     assert.equal(cfg.edge_runtime.enabled, true);
     assert.equal(cfg.edge_runtime.secrets, undefined);
     assert.equal(cfg.functions.mcp.verify_jwt, false);
+    assert.equal(cfg.functions["oauth-broker"].verify_jwt, false);
+    const withoutBroker = JSON.parse(configWithoutSecrets(CONFIG_JSONC, ["oauth-broker"])!);
+    assert.equal(withoutBroker.functions["oauth-broker"], undefined);
+    assert.equal(withoutBroker.functions.embed.verify_jwt, false);
     assert.equal(configWithoutSecrets("{ nope"), null);
     assert.equal(sqlLiteral("it's"), "'it''s'");
     assert.deepEqual([...parseFunctionSizes("Deploying Function: curator (script size: 19.6MB)\nDeploying Function: embed (script size: 812kB)\n")], [
@@ -395,6 +399,7 @@ describe("kf deploy", () => {
     assert.ok(deployFns!.files!.every((f) => !/\.env|node_modules/.test(f)), deployFns!.files!.join(","));
     assert.ok(deployFns!.files!.every((f) => !f.includes("oauth-broker")), "the OAuth broker is not deployed to Supaknowledge projects");
     assert.equal(JSON.parse(deployFns!.config!).edge_runtime.secrets, undefined);
+    assert.equal(JSON.parse(deployFns!.config!).functions["oauth-broker"], undefined, "the config must not name a function the copy leaves out");
     assert.ok(!existsSync(deployFns!.args[deployFns!.args.indexOf("--workdir") + 1]!), "temp dir removed");
 
     const patch = h.calls.find((c) => c.method === "PATCH")!.body;

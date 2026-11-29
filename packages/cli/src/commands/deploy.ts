@@ -496,7 +496,7 @@ async function deploy(ctx: Ctx, opts: DeployOpts): Promise<void> {
         },
       });
       const raw = readFileSync(join(dir, "supabase", "config.jsonc"), "utf8");
-      const cleaned = configWithoutSecrets(raw);
+      const cleaned = configWithoutSecrets(raw, NOT_DEPLOYED);
       if (!cleaned) warn("could not parse supabase/config.jsonc; deploying with it unchanged (no .env files are copied)");
       writeFileSync(join(tmp, "supabase", "config.jsonc"), cleaned ?? raw);
       const r = await supabase(["functions", "deploy", `--remote=${ref}`, "--workdir", tmp, "--yes", "--agent", "no", ...useApi], tmp);

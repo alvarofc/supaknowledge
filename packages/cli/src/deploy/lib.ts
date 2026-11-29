@@ -162,14 +162,17 @@ export function jsoncToJson(src: string): string {
 
 /**
  * The project config for deploying functions from a clean copy: `edge_runtime.secrets` removed, so the Supabase
- * CLI has no `env(...)` secrets to resolve (and upload) from a .env file or the environment. Returns null when
- * the file cannot be parsed.
+ * CLI has no `env(...)` secrets to resolve (and upload) from a .env file or the environment, and the functions in
+ * `omit` removed from `functions`, since `supabase functions deploy` also deploys every function the config names.
+ * Returns null when the file cannot be parsed.
  */
-export function configWithoutSecrets(jsonc: string): string | null {
+export function configWithoutSecrets(jsonc: string, omit: Iterable<string> = []): string | null {
   try {
     const cfg = JSON.parse(jsoncToJson(jsonc)) as Record<string, unknown>;
     const rt = cfg.edge_runtime as Record<string, unknown> | undefined;
     if (rt && typeof rt === "object") delete rt.secrets;
+    const fns = cfg.functions as Record<string, unknown> | undefined;
+    if (fns && typeof fns === "object") for (const name of omit) delete fns[name];
     return JSON.stringify(cfg, null, 2) + "\n";
   } catch {
     return null;
