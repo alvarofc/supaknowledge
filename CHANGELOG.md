@@ -8,7 +8,7 @@ contain breaking changes.
 
 ## [Unreleased]
 
-## [0.1.0] - YYYY-MM-DD
+## [0.1.0] - 2026-11-29
 
 First public release. Highlights:
 
