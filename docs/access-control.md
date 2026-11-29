@@ -6,7 +6,7 @@ JWT. Edge Functions do not re-implement permissions; they call the database as t
 and the CLI only hide buttons.
 
 The model was designed in [DESIGN.md §5a](DESIGN.md#5a-access-control-supabase-auth--rls) and is pinned down by
-739 pgTAP tests ([below](#tests)).
+931 pgTAP tests ([below](#tests)).
 
 ## Principals
 
@@ -15,6 +15,7 @@ The model was designed in [DESIGN.md §5a](DESIGN.md#5a-access-control-supabase-
 | **Person** | Supabase Auth (password or email link) in Studio; `kf login` | Their memberships, roles and groups |
 | **MCP client acting for a person** (Claude Code, Cursor, Claude Desktop…) | OAuth 2.1 through Supabase Auth's authorization server; consent in Studio | Exactly what that person can see, but it can only read, search, log usage, flag and send traces ([below](#what-oauth-clients-can-do)). The token carries the OAuth `client_id`, which the `mcp` function records on flags |
 | **Headless agent** (CI job, service, bot) | API key `skn_<agent-id>_<secret>` | Only the spaces it was granted (usually as `reader`), filtered by the groups it belongs to |
+| **Demo visitor** (public demo only) | Anonymous Supabase Auth session from Studio's **Try the demo**, joined to the demo space by `join_demo()` | Knowledge without an audience in the demo space; read, search and rate-limited flags only ([below](#demo-visitors)) |
 | **Internal workers** (cron → embed, connectors, curator) | Shared secret `x-kf-internal`, then the service role | Everything; see [service role](#service-role-and-internal-calls) |
 
 Agents are Auth users with `app_metadata.kind = 'agent'` (mirrored into `profiles.kind`, which users cannot edit).
@@ -35,7 +36,8 @@ keeps at least one owner: the last owner cannot leave or be demoted (promote som
 
 Nobody is added to a workspace without consent. API roles cannot insert into `workspace_members` at all; people
 join only by accepting an invitation (and the creator becomes owner through `create_workspace()`; agents are
-added by the `agents` function). Owners and admins can still change members' roles and remove them, except
+added by the `agents` function; anonymous visitors of a public demo join its workspace as `member` through
+`join_demo()`, see [Demo visitors](#demo-visitors)). Owners and admins can still change members' roles and remove them, except
 headless agents: an agent's workspace membership is refused for direct deletion (it would leave the agent active
 but unable to rejoin), so revoke or delete the agent instead (Studio → Agents, `kf agents revoke|delete`).
 
@@ -135,6 +137,11 @@ to the workspace). The curator's triage clusters signals one audience at a time,
 replaced by a fixed code when the model's context held material the flag's readers cannot see; see
 [the curator](curator.md#the-invariant-everything-a-model-saw-is-evidence).
 
+Curator activity is shown to editors and up as counts across every audience: a run's `stats` (flags, traces,
+clusters, proposals, escalations) and the live progress events on `curator:<space id>`, which carry curator row ids,
+counts and timings, never titles, paths, topics or evidence text. A proposal id resolves to a title only through
+the proposals policy above.
+
 ## The escalation guard
 
 Publishing material from a restricted audience into a wider one is an **escalation**:
@@ -194,6 +201,34 @@ signed in to Studio or the CLI:
 
 So connecting Claude Code with OAuth lets it use and improve knowledge through flags, but never review or
 administer on your behalf. Use Studio or `kf` (signed in as yourself) for that.
+
+## Demo visitors
+
+A [public demo](deploy.md#host-a-public-demo) lets people try one space without an account. A workspace owner lists
+the space with `kf_demo_enable()` (`kf demo enable`); Studio's **Try the demo** signs the visitor in anonymously
+(Supabase Auth, JWT claim `is_anonymous`) and calls `join_demo()`, which makes them a workspace `member` and a space
+`reader` and records them in `private.demo_visitors` and `private.demo_accounts`.
+
+- `private.is_oauth_client()` is also true for demo visitors (an anonymous session, or a user who joined through
+  `join_demo()` and later converted the account, also after a reset), so every rule above for OAuth clients applies
+  to them. On top of that they cannot send traces.
+- Visitors are workspace members only so that the knowledge policies apply. Restrictive read policies leave them
+  their own `workspace_members`, `space_members` and `group_members` rows and their own profile; they see no groups,
+  group grants, agents or other people's profiles.
+- Flags from visitors are limited per visitor per hour and per demo space per day (`PT429` beyond that), and their
+  text is length-limited.
+- `kf_demo_enable()` refuses a workspace that has another space every member can read (visitors are workspace
+  members), and turns auto-apply off in the space. While the demo is on, a trigger keeps it that way: a space of
+  that workspace cannot be created with, or switched to, visibility `workspace`.
+- `kf_demo_reset()` (`kf demo reset`, and the nightly cron `kf-demo-reset`) deletes visitor flags, traces and usage,
+  unapplied proposals created since the demo was enabled, visitor memberships and the anonymous users. A visitor
+  who converted the account keeps it, without the memberships. The reset writes one `demo.reset` audit row with
+  the counts and removes the per-visitor membership rows. `kf_demo_disable()` (`kf demo disable`) runs the same
+  reset, then removes the space from the demo list; auto-apply stays off.
+- `join_demo()` holds a per-space advisory lock shared and the reset holds it exclusive, so a visitor cannot join
+  while a reset or disable of the space is running and stay behind it. `kf_demo_enable()` and the space trigger do
+  the same per workspace.
+- The Edge Functions refuse anonymous sessions with HTTP 403 unless `KF_DEMO=true` is set on them.
 
 ## Agent keys
 
@@ -255,6 +290,20 @@ Other hardening worth knowing:
   sources, concepts and documents are queued in `kf_storage_gc` (not readable by API roles) and removed by the
   `maintenance` function.
 
+## Realtime channels
+
+Studio's Presence and Broadcast channels are private: Realtime authorizes each join with the user's JWT against RLS
+policies on `realtime.messages` (migration `20261127000300_realtime_review`). Clients can only use these topics:
+
+| Topic | Joined by | Sent by |
+|---|---|---|
+| `proposal:<proposal id>` (Presence: who is viewing or reviewing) | People who can see the proposal (the `proposals` SELECT policy decides, so every cited and consulted audience applies). Never agents (`app_metadata.kind = 'agent'`) or OAuth client tokens | The same people, presence only; nobody can broadcast |
+| `curator:<space id>` (Broadcast: curator progress) | Whoever may read the space's curator runs: editors and up | Only the curator, through `kf_curator_progress()` (service role); there is no INSERT policy |
+
+Presence payloads are written by clients, so a member who can join a proposal's channel could claim to be another
+member. Studio uses presence only to help people coordinate, and resolves names from `profiles` through RLS.
+Curator progress events carry ids and counts, never evidence (see [the curator](curator.md#live-progress)).
+
 ## Tests
 
 `supabase/tests/database` holds the pgTAP suite. `_fixture.psql` builds two workspaces with people at every role,
@@ -278,6 +327,10 @@ material; every test file runs inside a transaction that is rolled back.
 | `13_pr1_db_followups.test.sql` | 8 | `search_sources(p_source)` filtering before the limit without widening visibility, concept paths without empty or `.` segments |
 | `14_pr5_followups.test.sql` | 12 | `p_source` finding a source's documents outside the space-wide candidate sets (text, vector, hybrid), proposal path validation |
 | `15_settings_cas.test.sql` | 6 | `update_space_settings()` compare-and-swap: saved, conflict, forbidden for non-admins, not found |
+| `16_schema_drift.test.sql` | 27 | Schema drift: `kf_record_schema_drift()` is service-role only, only flags without an author keep the `schema_drift` evidence marker, keeps one live drift flag per concept and identifier, gives the flag the narrower of the concept and source audiences and opens none when they don't overlap |
+| `17_realtime.test.sql` | 39 | Realtime Authorization: presence on `proposal:<id>` follows proposal visibility (audiences, roles, workspaces), never agents or OAuth client tokens, no broadcast; curator progress on `curator:<space>` for editors and up, sent only through `kf_curator_progress()` (service role, validated events) |
+| `18_graph_recap.test.sql` | 40 | `knowledge_graph()` and `knowledge_recap()` run as the caller: restricted concepts, flags, proposals and evidence are neither drawn nor counted for people outside their audience or role |
+| `19_demo_mode.test.sql` | 86 | Public demo: only workspace owners enable and disable it, anonymous visitors join as readers, read unrestricted knowledge, flag within the limits, and cannot see the workspace's members, groups, agents or profiles, create workspaces, send traces, add sources, run the curator, verify, invite, change settings or reset; converted visitors stay restricted; joins, resets and disabling are serialized; the reset and disabling clear visitor data |
 
 Run them against a running local stack:
 

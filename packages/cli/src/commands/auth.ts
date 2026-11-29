@@ -30,8 +30,20 @@ export function registerAuth(program: Command, run: Runner): void {
   program
     .command("logout")
     .description("revoke the saved session and remove it from the profile")
+    .option("--supabase", "instead: forget the Supabase sign-in saved by kf deploy --login")
     .action(
-      run(async (ctx) => {
+      run(async (ctx, opts: { supabase?: boolean }) => {
+        if (opts.supabase) {
+          const had = !!ctx.config().supabase_oauth;
+          ctx.config().supabase_oauth = null;
+          ctx.saveConfig();
+          ctx.out({ ok: true, supabase: had }, () =>
+            had
+              ? "Deleted the saved Supabase tokens. The authorization stays valid on Supabase until you revoke the app in your organization's OAuth app settings."
+              : "No saved Supabase sign-in.",
+          );
+          return;
+        }
         const prof = ctx.profile();
         const s = prof.session;
         if (s?.access_token && prof.url && prof.publishable_key) {

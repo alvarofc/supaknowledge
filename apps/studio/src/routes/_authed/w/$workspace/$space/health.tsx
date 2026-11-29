@@ -133,7 +133,7 @@ function HealthPage() {
           description={`Flag rate = flags ÷ times used in the last ${days} days.`}
         />
         {h.most_flagged.length === 0 ? (
-          <p className="px-4 py-6 text-center text-sm text-subtle">No flags in this window. Either the knowledge is solid, or agents are not flagging — check their system prompt encourages flag_knowledge.</p>
+          <p className="px-4 py-6 text-center text-sm text-subtle">No flags in this window. Either the knowledge is solid, or agents are not flagging. Check that their system prompt asks them to call flag_knowledge.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">

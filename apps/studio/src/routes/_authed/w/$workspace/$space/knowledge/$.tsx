@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Bot, ChevronRight, FileText, Info, Link2, Paperclip, TriangleAlert } from "lucide-react";
 import { AudienceBadge, FlagKindBadge, KindBadge, KindIcon, StaleBadge, TrustBadge } from "@/components/kf/badges";
+import { flagAuthor } from "@/components/inbox/flag-list";
 import { LiveRefresh } from "@/components/kf/live-refresh";
 import { Markdown } from "@/components/kf/markdown";
 import { ConceptActions } from "@/components/knowledge/concept-actions";
@@ -209,7 +210,7 @@ function ConceptPage() {
                               <Bot className="size-3" /> mined from a trace
                             </span>
                           ) : (
-                            <>from {f.created_by ? (profiles[f.created_by]?.display_name ?? "a user") : "unknown"}</>
+                            <>from {flagAuthor(f, profiles)}</>
                           )}{" "}
                           · <Timestamp iso={f.created_at} />
                         </span>

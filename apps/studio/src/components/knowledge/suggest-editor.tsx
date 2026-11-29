@@ -112,12 +112,12 @@ export function SuggestEditor({
       if (pe) e.path = pe;
       else {
         const { data } = await createClient().from("concepts").select("id").eq("space_id", spaceId).eq("path", path.trim()).maybeSingle();
-        if (data) e.path = "A concept already exists at this path — open it and suggest an edit instead";
+        if (data) e.path = "A concept already exists at this path. Open it and suggest an edit instead";
       }
     }
     if (!title.trim()) e.title = "Title is required";
     if (!type.trim()) e.type = "Type is required (for example Metric, Policy, Playbook)";
-    if (!body.trim()) e.body = "Write the knowledge itself — agents read the body";
+    if (!body.trim()) e.body = "Write the knowledge itself: agents read the body";
     if (!changed) e.form = "Nothing changed yet. Edit a field before submitting.";
     const notMine = audience.filter((g) => !myGroupIds.includes(g));
     if (notMine.length) e.audience = "You can only restrict knowledge to groups you belong to";
@@ -168,7 +168,7 @@ export function SuggestEditor({
         toast.error(`Could not create the proposal: ${errorMessage(pErr)}`);
         return;
       }
-      toast.success("Proposal created — a reviewer will take it from here");
+      toast.success("Proposal created. A reviewer decides what happens next");
       void router.navigate({ href: `${base}/proposals/${proposal.id}` });
     } catch (err) {
       toast.error(errorMessage(err));

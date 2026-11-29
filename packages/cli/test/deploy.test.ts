@@ -26,7 +26,7 @@ const CONFIG_JSONC = `{
       "KF_INTERNAL_SECRET": "env(KF_INTERNAL_SECRET)",
     },
   },
-  "functions": { "mcp": { "verify_jwt": false }, "embed": { "verify_jwt": false } },
+  "functions": { "mcp": { "verify_jwt": false }, "embed": { "verify_jwt": false }, "oauth-broker": { "verify_jwt": false } },
 }
 `;
 
@@ -36,7 +36,7 @@ function makeRepo(h: Harness): string {
   mkdirSync(join(dir, "supabase", "migrations"), { recursive: true });
   writeFileSync(join(dir, "supabase", "config.jsonc"), CONFIG_JSONC);
   writeFileSync(join(dir, "supabase", ".env"), "KF_INTERNAL_SECRET=local-secret\n");
-  for (const f of ["mcp", "embed", "curator", "_shared"]) {
+  for (const f of ["mcp", "embed", "curator", "_shared", "oauth-broker"]) {
     mkdirSync(join(dir, "supabase", "functions", f), { recursive: true });
     writeFileSync(join(dir, "supabase", "functions", f, "index.ts"), "// fn\n");
   }
@@ -231,6 +231,10 @@ describe("deploy helpers", () => {
     assert.equal(cfg.edge_runtime.enabled, true);
     assert.equal(cfg.edge_runtime.secrets, undefined);
     assert.equal(cfg.functions.mcp.verify_jwt, false);
+    assert.equal(cfg.functions["oauth-broker"].verify_jwt, false);
+    const withoutBroker = JSON.parse(configWithoutSecrets(CONFIG_JSONC, ["oauth-broker"])!);
+    assert.equal(withoutBroker.functions["oauth-broker"], undefined);
+    assert.equal(withoutBroker.functions.embed.verify_jwt, false);
     assert.equal(configWithoutSecrets("{ nope"), null);
     assert.equal(sqlLiteral("it's"), "'it''s'");
     assert.deepEqual([...parseFunctionSizes("Deploying Function: curator (script size: 19.6MB)\nDeploying Function: embed (script size: 812kB)\n")], [
@@ -308,6 +312,26 @@ describe("kf deploy", () => {
     assert.ok((await posted(sha(PROJECT_URL))).names.includes("KF_PUBLIC_URL"));
   });
 
+  it("an empty KF_DEMO in --env-file turns a demo that is on off; other empty settings are skipped", async () => {
+    const posted = async (secrets: string[]) => {
+      const { h, dir } = setup({ secrets });
+      const envFile = join(h.dir, "hosted.env");
+      writeFileSync(envFile, "KF_DEMO=\nKF_LLM_FAST_MODEL=\n");
+      const r = await h.run("deploy", "--project-ref", REF, "--dir", dir, "--env-file", envFile);
+      assert.equal(r.code, 0, r.stderr);
+      const body = h.calls.find((c) => c.method === "POST" && c.url.endsWith("/secrets"))!.body as { name: string; value: string }[];
+      return { values: Object.fromEntries(body.map((x) => [x.name, x.value])), out: r.stdout + r.stderr };
+    };
+    const on = await posted(["KF_DEMO"]);
+    assert.equal(on.values.KF_DEMO, "false");
+    assert.match(on.out, /KF_DEMO is empty in hosted\.env: setting KF_DEMO=false/);
+    assert.match(on.out, /empty in hosted\.env \(not uploaded\): KF_LLM_FAST_MODEL\n/);
+    assert.equal("KF_LLM_FAST_MODEL" in on.values, false);
+    const off = await posted([]);
+    assert.equal("KF_DEMO" in off.values, false, "nothing to turn off on a project without KF_DEMO");
+    assert.match(off.out, /not uploaded\): KF_DEMO, KF_LLM_FAST_MODEL/);
+  });
+
   it("reports a kept custom KF_PUBLIC_URL without running the check, and never substitutes the default", async () => {
     const sha = (v: string) => createHash("sha256").update(v).digest("hex");
     const digests = { KF_PUBLIC_URL: sha("https://kb.example.com") };
@@ -373,7 +397,9 @@ describe("kf deploy", () => {
     assert.deepEqual(deployFns!.args.filter((a) => !a.startsWith("/")), ["functions", "deploy", `--remote=${REF}`, "--workdir", "--yes", "--agent", "no"]);
     assert.ok(deployFns!.files!.includes("supabase/functions/mcp/index.ts"));
     assert.ok(deployFns!.files!.every((f) => !/\.env|node_modules/.test(f)), deployFns!.files!.join(","));
+    assert.ok(deployFns!.files!.every((f) => !f.includes("oauth-broker")), "the OAuth broker is not deployed to Supaknowledge projects");
     assert.equal(JSON.parse(deployFns!.config!).edge_runtime.secrets, undefined);
+    assert.equal(JSON.parse(deployFns!.config!).functions["oauth-broker"], undefined, "the config must not name a function the copy leaves out");
     assert.ok(!existsSync(deployFns!.args[deployFns!.args.indexOf("--workdir") + 1]!), "temp dir removed");
 
     const patch = h.calls.find((c) => c.method === "PATCH")!.body;

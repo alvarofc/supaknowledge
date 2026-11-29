@@ -287,3 +287,52 @@ describe("review fixes", () => {
     await run.end(null);
   });
 });
+
+describe("MCP tools in traced runs", () => {
+  it("an MCP result with isError, returned as a normal tool result, is recorded as an error", async () => {
+    const { TraceRecorder } = await import("@supaknowledge/sdk");
+    const { recordStep } = await import("../src/index.ts");
+    const events: any[] = [];
+    const trace = new TraceRecorder({ create: async (b) => (events.push(...(b.events as any[])), { trace_id: "t" }), update: async () => {}, flag: async () => ({ id: null }) }, { flushIntervalMs: 0 });
+    const failed = { content: [{ type: "text", text: 'ERROR:  42P01: relation "subscriptions" does not exist' }], isError: true };
+    recordStep(trace, {
+      content: [
+        { type: "tool-call", toolCallId: "1", toolName: "supabase_execute_sql", input: { query: "select * from subscriptions" } },
+        { type: "tool-result", toolCallId: "1", toolName: "supabase_execute_sql", output: { type: "json", value: failed } },
+        { type: "tool-call", toolCallId: "2", toolName: "supabase_list_tables", input: {} },
+        { type: "tool-result", toolCallId: "2", toolName: "supabase_list_tables", output: { content: [{ type: "text", text: "billing.subscriptions" }] } },
+        // a domain result with its own isError field is not an MCP error
+        { type: "tool-call", toolCallId: "3", toolName: "validate_invoice", input: { id: 1 } },
+        { type: "tool-result", toolCallId: "3", toolName: "validate_invoice", output: { type: "json", value: { isError: true, reason: "total mismatch" } } },
+      ],
+    });
+    await trace.end();
+    assert.deepEqual(events.map((e) => [e.tool_name, e.is_error]), [["supabase_execute_sql", true], ["supabase_list_tables", false], ["validate_invoice", false]]);
+  });
+});
+
+describe("stepToolCalls", () => {
+  it("reads both step shapes, results under output or result, and calls without a result", async () => {
+    const { stepToolCalls } = await import("../src/index.ts");
+    const parts = stepToolCalls({
+      content: [
+        { type: "tool-call", toolCallId: "1", toolName: "execute_sql", input: { query: "select 1" } },
+        { type: "tool-result", toolCallId: "1", toolName: "execute_sql", result: { content: [{ type: "text", text: "ERROR: x" }], isError: true } },
+        { type: "tool-call", toolCallId: "2", toolName: "flag_knowledge", input: {} },
+        { type: "tool-error", toolCallId: "2", toolName: "flag_knowledge", error: new Error("denied") },
+        { type: "tool-call", toolCallId: "3", toolName: "approve", input: {} },
+      ],
+    });
+    assert.deepEqual(parts.map((c) => [c.name, c.isError, c.output, c.noResult ?? false]), [
+      ["execute_sql", true, { content: [{ type: "text", text: "ERROR: x" }], isError: true }, false],
+      ["flag_knowledge", true, "denied", false],
+      ["approve", false, null, true],
+    ]);
+    const payloads = stepToolCalls({
+      toolCalls: [{ payload: { toolCallId: "a", toolName: "list_tables", args: {} } }],
+      toolResults: [{ payload: { toolCallId: "a", toolName: "list_tables", result: { content: [], isError: true } } }],
+    });
+    assert.deepEqual(payloads.map((c) => [c.name, c.isError, c.input]), [["list_tables", true, {}]]);
+  });
+});
+

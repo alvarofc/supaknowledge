@@ -88,7 +88,7 @@ function AgentsPage() {
           >
             <p>
               Register an agent for automation that runs without a person: a CI job, a Slack bot, a nightly report. It gets a key like{" "}
-              <Code>skn_&lt;agent-id&gt;_&lt;secret&gt;</Code> and a role per space — usually <strong className="font-medium text-fg">reader</strong>, so it can
+              <Code>skn_&lt;agent-id&gt;_&lt;secret&gt;</Code> and a role per space, usually <strong className="font-medium text-fg">reader</strong>, so it can
               search, read and flag, but never see raw sources or other people&apos;s traces.
             </p>
             {!admin ? <p className="mt-2">Only workspace admins can create agents.</p> : null}
