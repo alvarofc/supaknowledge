@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./formats": "./src/formats.ts",
+    "./schema": "./src/schema.ts",
     "./curator": "./src/curator/index.ts",
     "./progress": "./src/curator/progress.ts"
   },

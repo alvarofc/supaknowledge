@@ -1,5 +1,6 @@
 import type { Command } from "commander";
-import { MAX_SCHEMAS, normaliseProjectRef, SCHEMA_NAME_RE } from "@supaknowledge/core";
+// core/schema has no dependencies; the bundle maps the bare "@supaknowledge/core" to okf.ts only.
+import { MAX_SCHEMAS, normaliseProjectRef, SCHEMA_NAME_RE } from "@supaknowledge/core/schema";
 import { CliError, must, UUID_RE, type Ctx } from "../context.ts";
 import type { Runner } from "../program.ts";
 import { ago, statusColor, table, truncate } from "../render.ts";
