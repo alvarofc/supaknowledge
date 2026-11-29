@@ -7,7 +7,7 @@ import { EmptyState } from "@/components/ui/card";
 export function NotFound() {
   return (
     <div className="flex min-h-[60vh] items-center justify-center">
-      <EmptyState framed className="w-full max-w-xl" icon={<Compass />} title="Nothing here — or nothing you can see" actions={<LinkButton href="/">Go to Studio</LinkButton>}>
+      <EmptyState framed className="w-full max-w-xl" icon={<Compass />} title="Nothing here, or nothing you can see" actions={<LinkButton href="/">Go to Studio</LinkButton>}>
         This page does not exist, or access rules hide it from you. Restricted knowledge is only visible to members of its audience
         groups; ask a workspace admin if you think you should have access.
       </EmptyState>

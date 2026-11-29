@@ -77,7 +77,7 @@ function VerifyDialog({ open, onClose, conceptId, revision }: { open: boolean; o
             onClick={async () => {
               const r = await run(
                 async () => await createClient().rpc("verify_concept", { p_concept: conceptId, p_note: note.trim() || undefined }),
-                { success: "Verified — this revision is now human reviewed" },
+                { success: "Verified: this revision is now human reviewed" },
               );
               if (r.ok) {
                 setNote("");
@@ -131,7 +131,7 @@ function ReportDialog({ open, onClose, spaceId, path }: { open: boolean; onClose
                     p_concept_path: path,
                     p_suggested_fix: fix.trim() || undefined,
                   }),
-                { success: "Thanks — your flag is in the inbox" },
+                { success: "Flag sent to the inbox" },
               );
               if (r.ok) {
                 setObservation("");

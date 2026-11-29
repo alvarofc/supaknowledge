@@ -6,7 +6,7 @@ type Outcome = Database["public"]["Enums"]["trace_outcome"];
 const OUTCOME: Record<Outcome, { label: string; tone: Tone; help: string }> = {
   success: { label: "Success", tone: "ok", help: "The agent finished the task" },
   failure: { label: "Failure", tone: "danger", help: "The agent failed the task" },
-  corrected: { label: "Corrected", tone: "accent", help: "A person corrected the agent — a learning moment for the curator" },
+  corrected: { label: "Corrected", tone: "accent", help: "A person corrected the agent, which the curator learns from" },
   unknown: { label: "Unknown outcome", tone: "neutral", help: "The trace did not report an outcome" },
 };
 

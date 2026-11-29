@@ -27,7 +27,7 @@ function unavailableMessage(err: unknown): string | null {
 function KeyReveal({ agentName, agentKey, ctx }: { agentName: string; agentKey: string; ctx: Ctx }) {
   return (
     <div className="flex flex-col gap-4">
-      <Callout tone="warn" icon={<KeyRound />} title="Copy this key now — it won't be shown again">
+      <Callout tone="warn" icon={<KeyRound />} title="Copy this key now. It won't be shown again">
         Only a hash is stored. If you lose it, rotate the key to issue a new one.
       </Callout>
       <div>

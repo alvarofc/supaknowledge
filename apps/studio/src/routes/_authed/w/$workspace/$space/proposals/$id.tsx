@@ -94,7 +94,7 @@ function ProposalPage() {
   const isAdmin = atLeast(ctx.role, "admin");
   const approveBlockedReason =
     p.escalation && !isAdmin
-      ? "This proposal widens access to restricted knowledge. Only a space admin can approve it — ask one to review, or reject it."
+      ? "This proposal widens access to restricted knowledge. Only a space admin can approve it. Ask one to review it, or reject it."
       : null;
   const notes = reviews.filter((r) => r.decision === "comment" || r.decision === "request_changes");
 
