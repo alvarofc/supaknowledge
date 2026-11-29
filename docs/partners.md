@@ -14,6 +14,9 @@ Supabase, or locally with `supabase start`. There is no other backend.
 
 Status: alpha (0.1). APIs, the schema and file formats may change before 1.0.
 
+Public demo: [supaknowledge-demo.alvaro-112.workers.dev](https://supaknowledge-demo.alvaro-112.workers.dev) (Studio on Cloudflare Workers and a Supabase project in
+eu-west-1, with anonymous sign-ins and the Acme example bundle).
+
 ## Supabase products it uses
 
 | Product | Used for |

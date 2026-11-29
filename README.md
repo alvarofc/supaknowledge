@@ -21,6 +21,9 @@ with citations, people review them in Studio, and every agent sees the result. H
 access control are built in, and the whole thing runs on Supabase: `supabase start` on a laptop or your own
 Supabase project.
 
+**[Try the public demo](https://supaknowledge-demo.alvaro-112.workers.dev)**: choose **Try the demo** to browse, search and flag the fictional Acme knowledge
+without an account, or connect your MCP client to it. Visitor flags are cleared every night.
+
 > **Status: alpha.** The loop works end to end and is tested, but APIs, the schema and file formats may still
 > change before 1.0. Not yet recommended for production data.
 
