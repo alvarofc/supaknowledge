@@ -89,8 +89,16 @@ keep a secret. kf therefore works with one of two setups:
 | **Token broker**: the `oauth-broker` Edge Function, run by whoever registered the OAuth app. It holds the secret, forwards the code exchange (with your PKCE verifier) and refreshes, redirects only to `127.0.0.1`, and stores nothing | `KF_SUPABASE_OAUTH_CLIENT_ID`, `KF_SUPABASE_OAUTH_BROKER_URL` | `https://<broker-project>.supabase.co/functions/v1/oauth-broker/callback` |
 | **Your own OAuth app** | `KF_SUPABASE_OAUTH_CLIENT_ID`, `KF_SUPABASE_OAUTH_CLIENT_SECRET`, optional `KF_SUPABASE_OAUTH_PORT` (default `8791`) | `http://127.0.0.1:8791/callback` |
 
-No broker URL is built into kf. Until the project publishes one in the README, register your own OAuth app (or run
-your own broker, see [releasing](releasing.md#supabase-oauth-app-and-token-broker)), or use a personal access token.
+The project runs a broker for its own OAuth app. kf has no built-in default, so set both variables:
+
+```bash
+export KF_SUPABASE_OAUTH_CLIENT_ID=cf16f1c9-f74f-4af1-8ca0-1925f258d93b
+export KF_SUPABASE_OAUTH_BROKER_URL=https://yppvcrleqkglocvfkafg.supabase.co/functions/v1/oauth-broker
+npx kf deploy --login
+```
+
+The client id is not a secret. To keep the client secret yourself, register your own OAuth app (or run your own
+broker, see [releasing](releasing.md#supabase-oauth-app-and-token-broker)), or use a personal access token.
 
 Register the OAuth app in your organization's settings in the Supabase dashboard. Scopes are set on the app, not
 requested by kf (the authorize `scope` parameter is deprecated). `kf deploy` needs: **Organizations** read,
