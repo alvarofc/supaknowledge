@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { gzipSync } from "node:zlib";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -51,15 +51,55 @@ function makeRepo(h: Harness): string {
   return dir;
 }
 
-/** A GitHub-style release tarball of `dir`: one top-level directory, pax headers for long paths. */
-function releaseTarball(h: Harness, dir: string, top: string): Buffer {
-  const stage = join(h.dir, "tar-stage");
-  rmSync(stage, { recursive: true, force: true });
-  cpSync(dir, join(stage, top), { recursive: true });
-  const out = join(h.dir, "release.tar.gz");
-  // COPYFILE_DISABLE: macOS tar would add ._ AppleDouble entries
-  execFileSync("tar", ["--format", "pax", "-czf", out, "-C", stage, top], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
-  return readFileSync(out);
+/**
+ * A GitHub-style release tarball of `dir`, written here so the tests need no system tar: a pax global header, one
+ * top-level directory, directory entries, and a pax extended header for every path longer than 100 bytes.
+ */
+function releaseTarball(_h: Harness, dir: string, top: string): Buffer {
+  const blocks: Buffer[] = [];
+  const header = (name: string, size: number, type: string) => {
+    const b = Buffer.alloc(512);
+    b.write(name.slice(0, 100), 0);
+    b.write("0000644\0", 100);
+    b.write("0000000\0", 108);
+    b.write("0000000\0", 116);
+    b.write(size.toString(8).padStart(11, "0") + "\0", 124);
+    b.write("00000000000\0", 136);
+    b.write(type, 156);
+    b.write("ustar\0" + "00", 257);
+    b.fill(" ", 148, 156);
+    let sum = 0;
+    for (const x of b) sum += x;
+    b.write(sum.toString(8).padStart(6, "0") + "\0 ", 148);
+    return b;
+  };
+  const entry = (name: string, type: string, data: Buffer = Buffer.alloc(0)) => {
+    blocks.push(header(name, data.length, type), data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  };
+  const pax = (key: string, value: string) => {
+    let rec = ` ${key}=${value}\n`;
+    let len = rec.length + 1;
+    while (`${len}${rec}`.length !== len) len = `${len}${rec}`.length;
+    return Buffer.from(`${len}${rec}`);
+  };
+  entry("pax_global_header", "g", pax("comment", "0123456789abcdef"));
+  const add = (path: string, type: "0" | "5", data?: Buffer) => {
+    if (Buffer.byteLength(path) > 100) entry("PaxHeader", "x", pax("path", path));
+    entry(path, type, data);
+  };
+  const walk = (rel: string) => {
+    for (const e of readdirSync(join(dir, rel), { withFileTypes: true })) {
+      const p = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        add(`${top}/${p}/`, "5");
+        walk(p);
+      } else add(`${top}/${p}`, "0", readFileSync(join(dir, p)));
+    }
+  };
+  add(`${top}/`, "5");
+  walk("");
+  blocks.push(Buffer.alloc(1024));
+  return gzipSync(Buffer.concat(blocks));
 }
 
 interface RunCall {
@@ -304,6 +344,9 @@ describe("kf deploy", () => {
     r = await h.runIn(h.dir, "deploy", "--project-ref", REF, "--source", "main");
     assert.equal(r.code, 2);
     assert.match(r.stderr, /release tag like v0.1.1/);
+    r = await h.runIn(h.dir, "deploy", "--project-ref", REF, "--source", "  ");
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /--source needs a release tag/);
     delete h.env.SUPABASE_ACCESS_TOKEN;
     r = await h.run("deploy", "--project-ref", REF, "--dir", dir);
     assert.equal(r.code, 2);
@@ -414,7 +457,10 @@ describe("kf deploy", () => {
     assert.match(r.stderr, /Deploying supaknowledge 0\.0\.0-dev \(shipped with this kf\)/);
     assert.equal(b.runs.length, 2);
     assert.equal(b.runs[0]!.cwd, payload);
-    for (const run of b.runs) assert.ok(run.args.includes("supabase@^3.5.0"), run.args.join(" "));
+    for (const run of b.runs) {
+      assert.ok(run.args.includes("supabase@^3.5.0"), run.args.join(" "));
+      assert.ok(run.cmd === "npx" || (run.cmd === process.execPath && /npx-cli\.js$/.test(run.args[0]!)), run.cmd);
+    }
     assert.equal(h.calls.filter((c) => c.url.startsWith("https://codeload.github.com/")).length, 0);
   });
 
@@ -436,7 +482,9 @@ describe("kf deploy", () => {
     assert.equal(b.runs.length, 2);
     for (const run of b.runs) {
       const at = run.args.indexOf("supabase@^3.9.0");
-      assert.ok(at > 0 && run.args[at - 1] === "--yes", run.args.join(" "));
+      assert.ok(at >= 0 && run.args[at - 1] === "--yes", run.args.join(" "));
+      // npx itself, or node running npm's npx-cli.js: never a Supabase CLI found on disk
+      assert.ok(run.cmd === "npx" || (run.cmd === process.execPath && /npx-cli\.js$/.test(run.args[0]!)), run.cmd);
     }
     assert.equal(b.runs[0]!.cwd, cached);
     assert.ok(b.runs[0]!.args.includes("db"));

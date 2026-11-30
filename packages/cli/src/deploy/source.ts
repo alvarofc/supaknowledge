@@ -34,8 +34,9 @@ export function cacheDir(env: Env): string {
 
 /** The release tag for this kf: v<version>; development builds have none. */
 export function releaseTag(version: string, override?: string): string {
-  const tag = override?.trim() || `v${version}`;
-  if (!override && /-dev$/.test(version)) {
+  if (override !== undefined && !override.trim()) throw new CliError("--source needs a release tag, e.g. v0.1.1", { exitCode: 2 });
+  const tag = override !== undefined ? override.trim() : `v${version}`;
+  if (override === undefined && /-dev$/.test(version)) {
     throw new CliError("this kf is a development build, so there is no release to download", {
       exitCode: 2,
       hint: "run kf deploy from a clone of the supaknowledge repository, pass --dir <clone>, or pick a release with --source v<version>",

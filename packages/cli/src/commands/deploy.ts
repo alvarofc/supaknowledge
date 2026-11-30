@@ -198,9 +198,9 @@ async function deploy(ctx: Ctx, opts: DeployOpts): Promise<void> {
   // the current directory is a clone: deploy it; --dir must be one; anywhere else: the matching release
   const local = isSourceTree(dir);
   if (opts.dir !== undefined && !local) throw usage("--dir is not a clone of the supaknowledge repository", `${dir} has no supabase/config.jsonc, migrations and functions`);
-  if (local && opts.source) throw usage("--source is for running outside a clone", "leave the clone, or drop --source to deploy it");
+  if (local && opts.source !== undefined) throw usage("--source is for running outside a clone", "leave the clone, or drop --source to deploy it");
   // outside a clone: the payload shipped with this kf, else (--source, or a build without one) a GitHub release
-  const bundled = local || opts.source ? null : io.bundledSource !== undefined ? io.bundledSource : bundledSource();
+  const bundled = local || opts.source !== undefined ? null : io.bundledSource !== undefined ? io.bundledSource : bundledSource();
   const tag = local || bundled ? null : releaseTag(VERSION, opts.source);
   /** not a clone: no node_modules (Supabase CLI through npx) and no _shared/core check (done when it was built) */
   const external = !local;
@@ -666,7 +666,7 @@ async function deploy(ctx: Ctx, opts: DeployOpts): Promise<void> {
       "",
       c.bold("Next steps"),
       `  1. Studio (docs/deploy.md#5-studio): set VITE_SUPABASE_URL=${projectUrl}`,
-      `     and VITE_SUPABASE_PUBLISHABLE_KEY=${key}, deploy ${local ? "apps/studio" : "apps/studio from the repository"}${studio.length ? "" : ", then run kf deploy again with --studio-url <studio-url> --skip-db --skip-functions"}`,
+      `     and VITE_SUPABASE_PUBLISHABLE_KEY=${key}, deploy ${local ? join(dir, "apps", "studio") : "apps/studio from a clone of the repository"}${studio.length ? "" : ", then run kf deploy again with --studio-url <studio-url> --skip-db --skip-functions"}`,
       `  2. Sign up in Studio, then: kf login --url ${projectUrl} --publishable-key ${key} --email you@example.com`,
       "  3. kf init --workspace <workspace> --space <space>",
       `  4. claude mcp add --transport http supaknowledge '${mcpShown}?space=<workspace>/<space>'   (or: kf mcp-config)`,
