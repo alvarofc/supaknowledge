@@ -3,7 +3,8 @@
 //
 // Supabase's token endpoint takes the OAuth app's client id and secret as HTTP Basic auth, so the CLI never holds a
 // secret it would have to ship. Two setups:
-//   * broker (KF_SUPABASE_OAUTH_CLIENT_ID + KF_SUPABASE_OAUTH_BROKER_URL): the OAuth app's redirect URI is the
+//   * broker (KF_SUPABASE_OAUTH_CLIENT_ID + KF_SUPABASE_OAUTH_BROKER_URL, or neither: then the project's own OAuth app
+//     and broker, PROJECT_OAUTH_CLIENT_ID and PROJECT_OAUTH_BROKER_URL): the OAuth app's redirect URI is the
 //     broker's /callback (supabase/functions/oauth-broker), which sends the browser on to this CLI's loopback
 //     listener (port carried in `state`); code exchange and refresh go through the broker's /token, which adds the
 //     secret. The broker stores nothing.
@@ -18,6 +19,9 @@ import { CliError, type FetchFn } from "../context.ts";
 export const SUPABASE_OAUTH_AUTHORIZE_URL = "https://api.supabase.com/v1/oauth/authorize";
 export const SUPABASE_OAUTH_TOKEN_URL = "https://api.supabase.com/v1/oauth/token";
 export const DEFAULT_CALLBACK_PORT = 8791;
+/** The Supaknowledge project's OAuth app (the client id is public) and the oauth-broker that holds its secret. */
+export const PROJECT_OAUTH_CLIENT_ID = "cf16f1c9-f74f-4af1-8ca0-1925f258d93b";
+export const PROJECT_OAUTH_BROKER_URL = "https://yppvcrleqkglocvfkafg.supabase.co/functions/v1/oauth-broker";
 const LOGIN_TIMEOUT_MS = 5 * 60_000;
 
 export type OAuthSetup =
@@ -25,19 +29,28 @@ export type OAuthSetup =
   | { kind: "direct"; clientId: string; clientSecret: string; port: number };
 
 export const OAUTH_ENV_HINT =
-  "set KF_SUPABASE_OAUTH_CLIENT_ID and either KF_SUPABASE_OAUTH_BROKER_URL (the oauth-broker function of whoever registered the OAuth app) or KF_SUPABASE_OAUTH_CLIENT_SECRET (your own OAuth app); see docs/deploy.md#deploy-with-kf-deploy---login. Or use a personal access token: SUPABASE_ACCESS_TOKEN";
+  "unset all KF_SUPABASE_OAUTH_* variables to use the project's OAuth app, or set KF_SUPABASE_OAUTH_CLIENT_ID with either KF_SUPABASE_OAUTH_BROKER_URL (your oauth-broker function) or KF_SUPABASE_OAUTH_CLIENT_SECRET (your own OAuth app); see docs/deploy.md#deploy-with-kf-deploy---login. Or use a personal access token: SUPABASE_ACCESS_TOKEN";
 
-/** Which OAuth setup the environment describes. Throws a usage error (exit 2) when it describes none. */
+/**
+ * Which OAuth setup the environment describes: none of the KF_SUPABASE_OAUTH_* variables (the port included) means
+ * the project's OAuth app through its
+ * broker. A client id, broker URL or secret of your own must come with its partner, since the project's broker only
+ * holds the secret of the project's app. Throws a usage error (exit 2) for an incomplete setup.
+ */
 export function oauthSetup(env: Env): OAuthSetup {
   const clientId = env.KF_SUPABASE_OAUTH_CLIENT_ID?.trim();
   const secret = env.KF_SUPABASE_OAUTH_CLIENT_SECRET?.trim();
   const broker = env.KF_SUPABASE_OAUTH_BROKER_URL?.trim();
-  if (!clientId) throw new CliError("--login needs KF_SUPABASE_OAUTH_CLIENT_ID", { exitCode: 2, hint: OAUTH_ENV_HINT });
+  const port = env.KF_SUPABASE_OAUTH_PORT?.trim();
+  if (!clientId && !secret && !broker && !port) return { kind: "broker", clientId: PROJECT_OAUTH_CLIENT_ID, brokerUrl: PROJECT_OAUTH_BROKER_URL };
+  if (!clientId) throw new CliError("--login needs KF_SUPABASE_OAUTH_CLIENT_ID with your broker URL or client secret", { exitCode: 2, hint: OAUTH_ENV_HINT });
+  // every variable that is set must take part: never pick one setup and silently ignore the other's settings
+  if (secret && broker) throw new CliError("set either KF_SUPABASE_OAUTH_BROKER_URL or KF_SUPABASE_OAUTH_CLIENT_SECRET, not both", { exitCode: 2, hint: OAUTH_ENV_HINT });
+  if (port && !secret) throw new CliError("KF_SUPABASE_OAUTH_PORT applies only with KF_SUPABASE_OAUTH_CLIENT_SECRET (a broker sign-in uses any free port)", { exitCode: 2, hint: OAUTH_ENV_HINT });
   if (secret) {
-    const raw = env.KF_SUPABASE_OAUTH_PORT?.trim();
-    const port = raw ? Number(raw) : DEFAULT_CALLBACK_PORT;
-    if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new CliError("KF_SUPABASE_OAUTH_PORT must be a port between 1024 and 65535", { exitCode: 2 });
-    return { kind: "direct", clientId, clientSecret: secret, port };
+    const n = port ? Number(port) : DEFAULT_CALLBACK_PORT;
+    if (!Number.isInteger(n) || n < 1024 || n > 65535) throw new CliError("KF_SUPABASE_OAUTH_PORT must be a port between 1024 and 65535", { exitCode: 2 });
+    return { kind: "direct", clientId, clientSecret: secret, port: n };
   }
   if (broker) {
     let u: URL;

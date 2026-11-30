@@ -14,8 +14,9 @@ import { registerMembers } from "./commands/members.ts";
 import { registerDeploy } from "./commands/deploy.ts";
 import { registerDemo } from "./commands/demo.ts";
 
-declare const __KF_VERSION__: string | undefined;
-export const VERSION = typeof __KF_VERSION__ === "string" ? __KF_VERSION__ : "0.0.0-dev";
+import { VERSION } from "./version.ts";
+
+export { VERSION };
 
 /** Wraps a command body: builds the context from global options and passes positional args + options. */
 export type Runner = <A extends unknown[]>(fn: (ctx: Ctx, ...args: A) => Promise<void>) => (...args: unknown[]) => Promise<void>;

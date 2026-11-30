@@ -6,19 +6,35 @@ Supabase.
 
 ## Deploy with `kf deploy` (recommended)
 
-Create a project in the [Supabase dashboard](https://supabase.com/dashboard) and a personal access token at
-[supabase.com/dashboard/account/tokens](https://supabase.com/dashboard/account/tokens) (or sign in with the browser
-instead: [`kf deploy --login`](#deploy-with-kf-deploy---login)). Then, from a clone of this repository (after
-`npm install && npm run build:cli`):
+The shortest path needs only the CLI and a browser: it signs in with Supabase, lets you pick or create a project, and
+deploys the migrations and Edge Functions shipped with the CLI ([`--login`](#deploy-with-kf-deploy---login)):
+
+```bash
+npm install -g @supaknowledge/cli
+kf deploy --login
+```
+
+With a personal access token from
+[supabase.com/dashboard/account/tokens](https://supabase.com/dashboard/account/tokens) instead:
 
 ```bash
 export SUPABASE_ACCESS_TOKEN=sbp_...
-npx kf deploy --project-ref <project-ref> --dry-run       # the plan: commands, secret names, Auth fields
-npx kf deploy --project-ref <project-ref> --env-file ./hosted.env --studio-url https://studio.example.com
+kf deploy --project-ref <project-ref> --dry-run       # the plan: commands, secret names, Auth fields
+kf deploy --project-ref <project-ref> --env-file ./hosted.env --studio-url https://studio.example.com
 ```
 
+**What it deploys.** In a clone of this repository (after `npm install && npm run build:cli`), at its root or in any
+folder below it, kf deploys that clone
+with its own Supabase CLI, after checking that `supabase/functions/_shared/core` matches `packages/core`. Anywhere
+else it deploys the `supabase/` tree (config, migrations, functions) that ships inside `@supaknowledge/cli`, so by
+default the CLI and the backend it deploys are the same version, and runs the Supabase CLI through
+`npx supabase@<the version the repository pins>`, bundling the Edge Functions on Supabase's servers (`--use-api`):
+Node is the only requirement. In a clone, the functions are bundled with Docker unless you pass `--use-api`. `--source v<version>` deploys another
+release instead, downloaded from GitHub and cached in `~/.cache/supaknowledge/source/<tag>` (or `$XDG_CACHE_HOME`).
+`--dir <path>` points at a clone elsewhere.
+
 It runs the steps below for you, printing `[n/7]` with ✓, skipped or ✗ for each, and stops at the first failure.
-Before step 1 it checks that the repository's Supabase CLI is installed (`npm install`) and that
+In a clone, before step 1 it checks that the repository's Supabase CLI is installed (`npm install`) and that
 `supabase/functions/_shared/core` matches `packages/core` (`npm run sync:shared`), so those failures change nothing.
 
 1. **Project**: checks the project and the token through the Management API.
@@ -89,16 +105,13 @@ keep a secret. kf therefore works with one of two setups:
 | **Token broker**: the `oauth-broker` Edge Function, run by whoever registered the OAuth app. It holds the secret, forwards the code exchange (with your PKCE verifier) and refreshes, redirects only to `127.0.0.1`, and stores nothing | `KF_SUPABASE_OAUTH_CLIENT_ID`, `KF_SUPABASE_OAUTH_BROKER_URL` | `https://<broker-project>.supabase.co/functions/v1/oauth-broker/callback` |
 | **Your own OAuth app** | `KF_SUPABASE_OAUTH_CLIENT_ID`, `KF_SUPABASE_OAUTH_CLIENT_SECRET`, optional `KF_SUPABASE_OAUTH_PORT` (default `8791`) | `http://127.0.0.1:8791/callback` |
 
-The project runs a broker for its own OAuth app. kf has no built-in default, so set both variables:
-
-```bash
-export KF_SUPABASE_OAUTH_CLIENT_ID=cf16f1c9-f74f-4af1-8ca0-1925f258d93b
-export KF_SUPABASE_OAUTH_BROKER_URL=https://yppvcrleqkglocvfkafg.supabase.co/functions/v1/oauth-broker
-npx kf deploy --login
-```
+The project runs a broker for its own OAuth app, and kf uses it when none of the `KF_SUPABASE_OAUTH_*` variables
+are set (client id `cf16f1c9-f74f-4af1-8ca0-1925f258d93b`, broker
+`https://yppvcrleqkglocvfkafg.supabase.co/functions/v1/oauth-broker`), so `npx kf deploy --login` needs no setup.
 
 The client id is not a secret. To keep the client secret yourself, register your own OAuth app (or run your own
-broker, see [releasing](releasing.md#supabase-oauth-app-and-token-broker)), or use a personal access token.
+broker, see [releasing](releasing.md#supabase-oauth-app-and-token-broker)) and set the variables above, or use a
+personal access token. A client id of your own must come with its broker URL or secret.
 
 Register the OAuth app in your organization's settings in the Supabase dashboard. Scopes are set on the app, not
 requested by kf (the authorize `scope` parameter is deprecated). `kf deploy` needs: **Organizations** read,

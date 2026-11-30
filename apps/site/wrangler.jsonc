@@ -1,0 +1,18 @@
+// supaknowledge.com: the static Astro build served by Workers static assets.
+// `npm run deploy` builds and deploys. The custom domains need the zone in this Cloudflare account.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "supaknowledge-site",
+  "compatibility_date": "2026-11-01",
+  "main": "./worker.js",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": true
+  },
+  "routes": [
+    { "pattern": "supaknowledge.com", "custom_domain": true },
+    { "pattern": "www.supaknowledge.com", "custom_domain": true }
+  ]
+}

@@ -5,7 +5,7 @@ knowledge from an OKF bundle or an Agent Skills folder, review what the curator 
 coding agents look for them, and connect agents over MCP.
 
 ```bash
-npm install -g @supaknowledge/cli        # Node 22.12+ (once published)
+npm install -g @supaknowledge/cli        # Node 22.12+
 kf --help
 kf <command> --help
 ```
@@ -33,7 +33,7 @@ Precedence: command-line flags, then environment variables, then `.supaknowledge
 | `SUPAKNOWLEDGE_SPACE` | Default space, `<workspace>/<space>` |
 | `SUPAKNOWLEDGE_PROFILE` | Profile name (default: the profile of the last `kf login`) |
 | `SUPAKNOWLEDGE_TRANSPORT` | `auto` (default), `mcp` or `rest`: how `search` / `flag` reach the server (see below) |
-| `KF_SUPABASE_OAUTH_CLIENT_ID`, `KF_SUPABASE_OAUTH_BROKER_URL`, `KF_SUPABASE_OAUTH_CLIENT_SECRET`, `KF_SUPABASE_OAUTH_PORT` | The Supabase OAuth app `kf deploy --login` signs in with: a client id plus a token broker URL, or your own app's client secret (and callback port, default 8791). See [Deploy](deploy.md#deploy-with-kf-deploy---login) |
+| `KF_SUPABASE_OAUTH_CLIENT_ID`, `KF_SUPABASE_OAUTH_BROKER_URL`, `KF_SUPABASE_OAUTH_CLIENT_SECRET`, `KF_SUPABASE_OAUTH_PORT` | Your own Supabase OAuth app for `kf deploy --login`: a client id plus a token broker URL, or a client id plus its secret (and callback port, default 8791). Unset, kf uses the project's OAuth app. See [Deploy](deploy.md#deploy-with-kf-deploy---login) |
 | `NO_COLOR`, `FORCE_COLOR` | Color control. Colors are also off with `--json`, `--no-color` and when stdout is not a terminal. |
 
 Global options: `--json`, `-s, --space <workspace/space|uuid>`, `-p, --profile <name>`, `--no-color`.
@@ -152,7 +152,7 @@ kf sources sync handbook
 
 | Command | What it does |
 |---|---|
-| `kf deploy --project-ref <ref> [--dir <path>] [--env-file <file>] [--studio-url <url>] [--public-url <url>] [--task-budget-ms <ms>] [--access-token-stdin] [--skip-db] [--skip-functions] [--skip-auth] [--skip-check] [--use-api] [--dry-run] [--verbose]` | Deploys this repository (run it from a clone, or pass `--dir <path>`) to a hosted Supabase project in seven steps: project check, `supabase db push`, Vault `kf_internal_secret` / `project_url`, function secrets through the Management API (never `supabase secrets set`), Edge Functions from a clean copy without `.env` files, Auth (OAuth server, Before User Created hook, Site URL and redirect URLs from `--studio-url`) and a post-deploy check. Needs a personal access token in `SUPABASE_ACCESS_TOKEN` (or `--access-token-stdin`), or `--login`; prints secret names, never values. `--dry-run` shows the plan without changing anything. See [Deploy](deploy.md#deploy-with-kf-deploy-recommended). |
+| `kf deploy --project-ref <ref> [--dir <path> \| --source <tag>] [--env-file <file>] [--studio-url <url>] [--public-url <url>] [--task-budget-ms <ms>] [--access-token-stdin] [--skip-db] [--skip-functions] [--skip-auth] [--skip-check] [--use-api] [--dry-run] [--verbose]` | Deploys Supaknowledge to a hosted Supabase project: the clone it runs in (or `--dir <path>`), else the migrations and functions shipped with this kf (or `--source v<version>`, a GitHub release downloaded into `~/.cache/supaknowledge/source`), with the Supabase CLI run through npx. Seven steps: project check, `supabase db push`, Vault `kf_internal_secret` / `project_url`, function secrets through the Management API (never `supabase secrets set`), Edge Functions from a clean copy without `.env` files, Auth (OAuth server, Before User Created hook, Site URL and redirect URLs from `--studio-url`) and a post-deploy check. Needs a personal access token in `SUPABASE_ACCESS_TOKEN` (or `--access-token-stdin`), or `--login`; prints secret names, never values. `--dry-run` shows the plan without changing anything. See [Deploy](deploy.md#deploy-with-kf-deploy-recommended). |
 | `kf deploy --login [--project-ref <ref> \| --create-project <name> [--region <region>]] [--org <slug>] [...]` | The same deploy, signed in with Supabase's OAuth for integrations in the browser (PKCE) instead of a personal access token. Without `--project-ref` it lets you pick a project of the organization, or creates one (`--create-project`, or `n` at the prompt), prints its generated database password once and waits until it is healthy. Without a terminal it needs `--project-ref` or `--create-project`. See [Deploy](deploy.md#deploy-with-kf-deploy---login). |
 | `kf demo enable [--flags-per-hour 5] [--flags-per-day 200]` | Opens the current space as a [public demo](deploy.md#host-a-public-demo): anonymous visitors can join it as readers and raise rate-limited flags. Turns auto-apply off. Workspace owners only; refused when the workspace has another space every member can read. |
 | `kf demo status` | Whether the space is a demo, its flag limits, the number of visitors and the last reset. |

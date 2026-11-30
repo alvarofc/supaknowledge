@@ -11,6 +11,8 @@ import {
   browserLogin,
   encodeState,
   oauthSetup,
+  PROJECT_OAUTH_BROKER_URL,
+  PROJECT_OAUTH_CLIENT_ID,
   pkcePair,
   SUPABASE_OAUTH_TOKEN_URL,
   supabaseAccessToken,
@@ -66,13 +68,63 @@ async function freePort(): Promise<number> {
 }
 
 describe("Supabase OAuth setup", () => {
-  it("needs a client id and either a broker URL or a client secret", () => {
-    assert.throws(() => oauthSetup({}), /KF_SUPABASE_OAUTH_CLIENT_ID/);
+  it("uses the project's OAuth app without settings, else needs a client id and either a broker URL or a client secret", () => {
+    assert.deepEqual(oauthSetup({}), { kind: "broker", clientId: PROJECT_OAUTH_CLIENT_ID, brokerUrl: PROJECT_OAUTH_BROKER_URL });
+    assert.deepEqual(oauthSetup({ KF_SUPABASE_OAUTH_CLIENT_ID: " " }), { kind: "broker", clientId: PROJECT_OAUTH_CLIENT_ID, brokerUrl: PROJECT_OAUTH_BROKER_URL });
+    assert.throws(() => oauthSetup({ KF_SUPABASE_OAUTH_BROKER_URL: BROKER }), /KF_SUPABASE_OAUTH_CLIENT_ID/);
+    assert.throws(() => oauthSetup({ KF_SUPABASE_OAUTH_CLIENT_SECRET: "s" }), /KF_SUPABASE_OAUTH_CLIENT_ID/);
+    assert.throws(() => oauthSetup({ KF_SUPABASE_OAUTH_PORT: "8800" }), /KF_SUPABASE_OAUTH_CLIENT_ID/);
+    assert.throws(() => oauthSetup({ KF_SUPABASE_OAUTH_CLIENT_ID: "id", KF_SUPABASE_OAUTH_PORT: "8800" }), /PORT applies only with KF_SUPABASE_OAUTH_CLIENT_SECRET/);
+    assert.throws(() => oauthSetup({ KF_SUPABASE_OAUTH_CLIENT_ID: "id", KF_SUPABASE_OAUTH_BROKER_URL: BROKER, KF_SUPABASE_OAUTH_CLIENT_SECRET: "s" }), /not both/);
     assert.throws(() => oauthSetup({ KF_SUPABASE_OAUTH_CLIENT_ID: "id" }), /BROKER_URL or KF_SUPABASE_OAUTH_CLIENT_SECRET/);
     assert.deepEqual(oauthSetup({ KF_SUPABASE_OAUTH_CLIENT_ID: "id", KF_SUPABASE_OAUTH_BROKER_URL: `${BROKER}/` }), { kind: "broker", clientId: "id", brokerUrl: BROKER });
     assert.deepEqual(oauthSetup({ KF_SUPABASE_OAUTH_CLIENT_ID: "id", KF_SUPABASE_OAUTH_CLIENT_SECRET: "s" }), { kind: "direct", clientId: "id", clientSecret: "s", port: 8791 });
     assert.throws(() => oauthSetup({ KF_SUPABASE_OAUTH_CLIENT_ID: "id", KF_SUPABASE_OAUTH_BROKER_URL: "http://broker.example.com" }), /https/);
     assert.throws(() => oauthSetup({ KF_SUPABASE_OAUTH_CLIENT_ID: "id", KF_SUPABASE_OAUTH_CLIENT_SECRET: "s", KF_SUPABASE_OAUTH_PORT: "80" }), /1024/);
+  });
+
+  it("exhaustively: every set variable takes part, the project's app only when none is set, never a mixed setup", () => {
+    // each of the 4 variables: unset, blank (counts as unset) or a valid value; 3^4 = 81 environments
+    const VARS = { KF_SUPABASE_OAUTH_CLIENT_ID: "my-id", KF_SUPABASE_OAUTH_CLIENT_SECRET: "my-secret", KF_SUPABASE_OAUTH_BROKER_URL: BROKER, KF_SUPABASE_OAUTH_PORT: "8800" } as const;
+    const names = Object.keys(VARS) as (keyof typeof VARS)[];
+    let checked = 0;
+    for (let n = 0; n < 81; n++) {
+      const env: Record<string, string> = {};
+      const set = new Set<string>();
+      names.forEach((k, i) => {
+        const state = Math.floor(n / 3 ** i) % 3;
+        if (state === 1) env[k] = "  ";
+        if (state === 2) {
+          env[k] = VARS[k];
+          set.add(k);
+        }
+      });
+      let out: ReturnType<typeof oauthSetup> | null = null;
+      try {
+        out = oauthSetup(env);
+      } catch {
+        /* a usage error */
+      }
+      checked++;
+      if (set.size === 0) {
+        assert.deepEqual(out, { kind: "broker", clientId: PROJECT_OAUTH_CLIENT_ID, brokerUrl: PROJECT_OAUTH_BROKER_URL }, JSON.stringify(env));
+        continue;
+      }
+      // exactly two complete setups resolve; everything else that sets something is a usage error
+      const key = [...set].sort().join("+");
+      const valid = ["KF_SUPABASE_OAUTH_BROKER_URL+KF_SUPABASE_OAUTH_CLIENT_ID", "KF_SUPABASE_OAUTH_CLIENT_ID+KF_SUPABASE_OAUTH_CLIENT_SECRET", "KF_SUPABASE_OAUTH_CLIENT_ID+KF_SUPABASE_OAUTH_CLIENT_SECRET+KF_SUPABASE_OAUTH_PORT"];
+      assert.equal(out !== null, valid.includes(key), `${key}: ${out ? "resolved" : "refused"}`);
+      if (!out) continue;
+      // a result never uses the project's app once anything is set, and reflects every set variable
+      assert.equal(out.clientId, "my-id", JSON.stringify(env));
+      if (out.kind === "broker") assert.deepEqual([...set].sort(), ["KF_SUPABASE_OAUTH_BROKER_URL", "KF_SUPABASE_OAUTH_CLIENT_ID"], JSON.stringify(env));
+      else {
+        assert.equal(out.clientSecret, "my-secret");
+        assert.equal(out.port, set.has("KF_SUPABASE_OAUTH_PORT") ? 8800 : 8791);
+        assert.ok(!set.has("KF_SUPABASE_OAUTH_BROKER_URL"), JSON.stringify(env));
+      }
+    }
+    assert.equal(checked, 81);
   });
 
   it("PKCE uses S256 (RFC 7636 appendix B)", () => {
@@ -200,11 +252,12 @@ describe("kf deploy --login", () => {
     writeFileSync(p, JSON.stringify(cfg));
   };
 
-  it("without the OAuth settings it is a usage error that names them", async () => {
+  it("with an incomplete OAuth setup it is a usage error that names the variables", async () => {
     const h = harness();
+    h.env = { KF_SUPABASE_OAUTH_CLIENT_ID: "client-1" };
     const r = await h.run("deploy", "--login", "--dir", h.dir);
     assert.equal(r.code, 2);
-    assert.match(r.stderr, /KF_SUPABASE_OAUTH_CLIENT_ID/);
+    assert.match(r.stderr, /KF_SUPABASE_OAUTH_BROKER_URL/);
   });
 
   it("refuses conflicting options before any request", async () => {

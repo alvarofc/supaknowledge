@@ -8,6 +8,24 @@ contain breaking changes.
 
 ## [Unreleased]
 
+### Changed
+
+- **`kf deploy --login` works without setup.** With no `KF_SUPABASE_OAUTH_*` variables it signs in through the
+  project's OAuth app and token broker. A client id of your own still needs its broker URL or client secret.
+  Settings that used to be ignored without a word are now usage errors: a broker URL together with a client secret
+  (the secret used to win), and `KF_SUPABASE_OAUTH_PORT` without a client secret (a broker sign-in uses any free port).
+- **The public demo moved** to [demo.supaknowledge.com](https://demo.supaknowledge.com); the workers.dev address
+  keeps working.
+
+### Added
+
+- **`kf deploy` without a clone.** `@supaknowledge/cli` ships the `supabase/` tree (config, migrations, functions) it
+  was built with, and outside a clone `kf deploy` deploys that tree, running the Supabase CLI through npx. So
+  `npm install -g @supaknowledge/cli && kf deploy --login` is the whole setup, and by default the CLI and the backend
+  it deploys are one version. `--source v<version>` deploys another release, downloaded from GitHub and cached. In a
+  clone it deploys the clone, as before.
+- **supaknowledge.com**: the landing page (`apps/site`, Astro on Cloudflare Workers).
+
 ## [0.1.0] - 2026-11-29
 
 First public release. Highlights:
