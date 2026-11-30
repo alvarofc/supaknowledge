@@ -356,7 +356,13 @@ async function deploy(ctx: Ctx, opts: DeployOpts): Promise<void> {
   if (needsCli || runCheckShared) {
     await step(0, "Preflight", false, async () => {
       const parts: string[] = [];
-      if (needsCli) parts.push(supabaseBin().label);
+      if (needsCli) {
+        const bin = supabaseBin();
+        // every argument the Supabase CLI will get must pass now (cmd.exe refuses some), not after migrations ran:
+        // the only variable one is the functions' temp workdir
+        if (!opts.skipFunctions) bin.quote(join(tmpdir(), "kf-deploy-XXXXXX"));
+        parts.push(bin.label);
+      }
       if (runCheckShared) {
         const r = await runCmd(process.execPath, [checkShared], { cwd: dir, env });
         if (r.code !== 0) throw failed("supabase/functions/_shared/core is out of date with packages/core", redact(r.output), "run npm run sync:shared, then kf deploy again");
