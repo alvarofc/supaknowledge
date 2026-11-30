@@ -98,8 +98,9 @@ small Edge Function, `supabase/functions/oauth-broker`, holds it: it forwards th
    `400 {"error":"unsupported grant_type ..."}` when the broker is configured, and `503` when a secret is missing.
 5. **Publish** the client id and `https://<broker-ref>.supabase.co/functions/v1/oauth-broker` as
    `PROJECT_OAUTH_CLIENT_ID` and `PROJECT_OAUTH_BROKER_URL` in `packages/cli/src/deploy/oauth.ts` (kf's defaults) and
-   in [deploy](deploy.md#deploy-with-kf-deploy---login). The client id is not a secret. Then run
-   `kf deploy --login --dry-run --project-ref <a test project>` once from a terminal to confirm the sign-in.
+   in [deploy](deploy.md#deploy-with-kf-deploy---login). The client id is not a secret. Then rebuild the CLI
+   (`npm run build:cli`) and run that build, not a globally installed `kf`, once from a terminal to confirm the
+   sign-in: `npx kf deploy --login --dry-run --project-ref <a test project>`.
 
 If the client secret leaks, rotate it in the dashboard and update `KF_SUPABASE_OAUTH_CLIENT_SECRET`. The broker
 cannot exchange a code without the PKCE verifier that only the CLI that started the sign-in holds.

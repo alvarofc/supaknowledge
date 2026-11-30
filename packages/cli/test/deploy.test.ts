@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { AUTH_SETTINGS } from "../src/commands/deploy.ts";
 import type { RunFn } from "../src/context.ts";
-import { extractTo, untarGz } from "../src/deploy/source.ts";
+import { extractTo, releaseSource, untarGz } from "../src/deploy/source.ts";
 import { configWithoutSecrets, jsoncToJson, lineRedactor, mergeAllowList, parseDotenv, parseFunctionSizes, redactor, selectEnvSecrets, sqlLiteral } from "../src/deploy/lib.ts";
 import { harness, json, type Call, type Harness } from "./helpers.ts";
 
@@ -497,6 +497,49 @@ describe("kf deploy", () => {
     assert.equal(r.code, 0, r.stderr);
     assert.match(r.stderr, /\(cached at /);
     assert.equal(h.calls.filter((c) => c.url === tarballUrl).length, 1);
+  });
+
+  it("inside a clone's subfolder: finds the clone root and deploys it, never the bundled payload", async () => {
+    const { h, dir, b } = setup();
+    h.io.bundledSource = join(h.dir, "should-not-be-used");
+    const sub = join(dir, "supabase", "functions", "mcp");
+    const r = await h.runIn(sub, "deploy", "--project-ref", REF);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stderr, /Deploying the clone at /);
+    assert.equal(b.runs.find((x) => x.args.includes("db"))!.cwd, dir);
+  });
+
+  it("two first-time downloads of one tag: the second keeps the first one's tree instead of deleting it", async () => {
+    const { h, dir } = setup();
+    const tgz = new Uint8Array(releaseTarball(h, dir, "supaknowledge-0.1.1"));
+    const env = { HOME: h.dir };
+    // B misses the cache first, then waits on its download while A downloads and publishes
+    let releaseB!: () => void;
+    const gate = new Promise<void>((r) => (releaseB = r));
+    const b2 = releaseSource({ tag: "v0.1.1", env, fetch: async () => (await gate, new Response(tgz)), note: () => {}, random: () => "bbbb" });
+    const ra = await releaseSource({ tag: "v0.1.1", env, fetch: async () => new Response(tgz), note: () => {}, random: () => "aaaa" });
+    assert.equal(ra.cached, false);
+    const marker = join(ra.dir, "in-use-by-a");
+    writeFileSync(marker, ""); // A is deploying from this tree
+    releaseB();
+    const rb = await b2;
+    assert.equal(rb.dir, ra.dir);
+    assert.equal(rb.cached, true);
+    assert.ok(existsSync(marker), "B deleted the tree A was using");
+    assert.deepEqual(readdirSync(join(h.dir, ".cache", "supaknowledge", "source")), ["v0.1.1"]); // no staging left behind
+  });
+
+  it("refuses a tarball with a corrupted header or a truncated entry instead of writing a short file", () => {
+    const h = harness({ loggedIn: false, project: false });
+    const src = join(h.dir, "src");
+    mkdirSync(src);
+    writeFileSync(join(src, "big.txt"), "x".repeat(5000));
+    const raw = gunzipSync(releaseTarball(h, src, "top"));
+    const flipped = Buffer.from(raw);
+    flipped[1024 + 10] = flipped[1024 + 10]! ^ 1; // a byte of the second header's name
+    assert.throws(() => untarGz(gzipSync(flipped)), /checksum/);
+    const fileHeader = raw.indexOf(Buffer.from("top/big.txt"));
+    assert.throws(() => untarGz(gzipSync(raw.subarray(0, fileHeader + 512 + 100))), /truncated/);
   });
 
   it("outside a clone: a release that does not exist stops before any Management API call", async () => {

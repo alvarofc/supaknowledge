@@ -19,7 +19,7 @@ import { CliError, type Ctx, type RunFn } from "../context.ts";
 import type { Runner } from "../program.ts";
 import { AccountApi, ApiError, ManagementApi, type AuthConfig, type Organization, type ProjectSummary } from "../deploy/api.ts";
 import { oauthSetup, supabaseAccessToken } from "../deploy/oauth.ts";
-import { bundledSource, isSourceTree, npxCommand, releaseSource, releaseTag, supabaseRange } from "../deploy/source.ts";
+import { bundledSource, findSourceRoot, isSourceTree, npxCommand, releaseSource, releaseTag, supabaseRange } from "../deploy/source.ts";
 import { VERSION } from "../version.ts";
 import {
   configWithoutSecrets,
@@ -194,10 +194,13 @@ async function deploy(ctx: Ctx, opts: DeployOpts): Promise<void> {
   if (opts.login && !ref && !opts.createProject && !io.stdinIsTTY) {
     throw usage("--login without --project-ref needs a terminal to pick a project", "pass --project-ref <ref> or --create-project <name>");
   }
+  // inside a clone (its root or any folder below it): deploy it; --dir must be a clone's root; anywhere else: the
+  // payload shipped with kf, or --source
   let dir = resolve(io.cwd, opts.dir ?? ".");
-  // the current directory is a clone: deploy it; --dir must be one; anywhere else: the matching release
+  if (opts.dir === undefined) dir = findSourceRoot(dir) ?? dir;
   const local = isSourceTree(dir);
   if (opts.dir !== undefined && !local) throw usage("--dir is not a clone of the supaknowledge repository", `${dir} has no supabase/config.jsonc, migrations and functions`);
+  if (local && opts.dir === undefined && dir !== resolve(io.cwd)) ctx.note(`Deploying the clone at ${dir}`);
   if (local && opts.source !== undefined) throw usage("--source is for running outside a clone", "leave the clone, or drop --source to deploy it");
   // outside a clone: the payload shipped with this kf, else (--source, or a build without one) a GitHub release
   const bundled = local || opts.source !== undefined ? null : io.bundledSource !== undefined ? io.bundledSource : bundledSource();

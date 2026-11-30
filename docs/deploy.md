@@ -23,7 +23,8 @@ kf deploy --project-ref <project-ref> --dry-run       # the plan: commands, secr
 kf deploy --project-ref <project-ref> --env-file ./hosted.env --studio-url https://studio.example.com
 ```
 
-**What it deploys.** In a clone of this repository (after `npm install && npm run build:cli`), kf deploys that clone
+**What it deploys.** In a clone of this repository (after `npm install && npm run build:cli`), at its root or in any
+folder below it, kf deploys that clone
 with its own Supabase CLI, after checking that `supabase/functions/_shared/core` matches `packages/core`. Anywhere
 else it deploys the `supabase/` tree (config, migrations, functions) that ships inside `@supaknowledge/cli`, so by
 default the CLI and the backend it deploys are the same version, and runs the Supabase CLI through

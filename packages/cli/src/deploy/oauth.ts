@@ -44,6 +44,9 @@ export function oauthSetup(env: Env): OAuthSetup {
   const port = env.KF_SUPABASE_OAUTH_PORT?.trim();
   if (!clientId && !secret && !broker && !port) return { kind: "broker", clientId: PROJECT_OAUTH_CLIENT_ID, brokerUrl: PROJECT_OAUTH_BROKER_URL };
   if (!clientId) throw new CliError("--login needs KF_SUPABASE_OAUTH_CLIENT_ID with your broker URL or client secret", { exitCode: 2, hint: OAUTH_ENV_HINT });
+  // every variable that is set must take part: never pick one setup and silently ignore the other's settings
+  if (secret && broker) throw new CliError("set either KF_SUPABASE_OAUTH_BROKER_URL or KF_SUPABASE_OAUTH_CLIENT_SECRET, not both", { exitCode: 2, hint: OAUTH_ENV_HINT });
+  if (port && !secret) throw new CliError("KF_SUPABASE_OAUTH_PORT applies only with KF_SUPABASE_OAUTH_CLIENT_SECRET (a broker sign-in uses any free port)", { exitCode: 2, hint: OAUTH_ENV_HINT });
   if (secret) {
     const n = port ? Number(port) : DEFAULT_CALLBACK_PORT;
     if (!Number.isInteger(n) || n < 1024 || n > 65535) throw new CliError("KF_SUPABASE_OAUTH_PORT must be a port between 1024 and 65535", { exitCode: 2 });

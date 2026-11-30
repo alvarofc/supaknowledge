@@ -18,6 +18,14 @@ const TAG_RE = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 export const isSourceTree = (dir: string): boolean => SOURCE_PATHS.every((p) => existsSync(join(dir, p)));
 
+/** The nearest directory at or above `start` that is a source tree (a clone's root), like git finds its repository. */
+export function findSourceRoot(start: string): string | null {
+  for (let d = start; ; d = dirname(d)) {
+    if (isSourceTree(d)) return d;
+    if (dirname(d) === d) return null;
+  }
+}
+
 /**
  * The deploy payload build.mjs ships next to dist/kf.js (dist/payload): the supabase/ tree of the release this kf was
  * published from. Null when running from source, where there is none.
@@ -66,7 +74,15 @@ export function untarGz(gz: Uint8Array): TarEntry[] {
   while (off + 512 <= buf.length) {
     const h = buf.subarray(off, off + 512);
     if (h.every((b) => b === 0)) break;
-    const size = parseInt(str(h.subarray(124, 136)).trim() || "0", 8);
+    // the header checksum: the byte sum with the checksum field read as spaces
+    let sum = 0;
+    for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 32 : h[i]!;
+    const stored = parseInt(str(h.subarray(148, 156)).trim(), 8);
+    if (stored !== sum) throw new Error(`bad tar header checksum at byte ${off}`);
+    const sizeField = str(h.subarray(124, 136)).trim();
+    if (!/^[0-7]*$/.test(sizeField)) throw new Error(`unsupported tar size field at byte ${off}`);
+    const size = parseInt(sizeField || "0", 8);
+    if (off + 512 + size > buf.length) throw new Error(`truncated tar entry at byte ${off}`);
     const type = String.fromCharCode(h[156] || 48);
     const prefix = str(h.subarray(345, 500));
     const name = str(h.subarray(0, 100));
@@ -141,12 +157,29 @@ export async function releaseSource(opts: { tag: string; env: Env; fetch: FetchF
   try {
     extractTo(files, staging);
     if (!isSourceTree(staging)) throw new CliError(`the ${opts.tag} release has no ${SOURCE_PATHS.join(", ")}`, { hint: "pick another release with --source" });
-    rmSync(dir, { recursive: true, force: true });
-    renameSync(staging, dir);
+    // publish without ever deleting a tree another kf may already be deploying from: a concurrent run that renamed
+    // first wins and we use its copy; only a leftover that is not a source tree (an interrupted older layout) goes
+    if (!publish(staging, dir)) {
+      if (isSourceTree(dir)) return { dir, cached: true };
+      rmSync(dir, { recursive: true, force: true });
+      if (!publish(staging, dir) && !isSourceTree(dir)) throw new CliError(`could not write the ${opts.tag} release to ${dir}`);
+    }
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
   return { dir, cached: false };
+}
+
+/** rename(2) a directory into place; false when the target exists (another process published it first). */
+function publish(from: string, to: string): boolean {
+  try {
+    renameSync(from, to);
+    return true;
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOTEMPTY" || code === "EEXIST" || code === "EPERM" || code === "EACCES") return false;
+    throw e;
+  }
 }
 
 /** The Supabase CLI version range the tree's package.json pins (devDependencies.supabase). */
@@ -162,13 +195,16 @@ export function supabaseRange(dir: string): string {
 }
 
 /**
- * How to run `npx`: through node with npm's npx-cli.js when it sits next to node (works on Windows without a shell),
- * else the `npx` on PATH.
+ * How to run `npx` without a shell (Windows cannot spawn npx.cmd without one): node running npm's npx-cli.js, found
+ * next to node, else next to any `npx` on PATH (npm's two layouts: <dir>/node_modules/npm and <dir>/../lib/node_modules/npm).
+ * Only when neither exists, the bare `npx` (fine on macOS and Linux).
  */
-export function npxCommand(execPath: string, exists: (p: string) => boolean = existsSync): { cmd: string; args: string[] } {
-  const bin = dirname(execPath);
-  for (const cli of [join(bin, "node_modules", "npm", "bin", "npx-cli.js"), join(bin, "..", "lib", "node_modules", "npm", "bin", "npx-cli.js")]) {
-    if (exists(cli)) return { cmd: execPath, args: [cli] };
+export function npxCommand(execPath: string, exists: (p: string) => boolean = existsSync, pathEnv: string = process.env.PATH ?? "", pathSep: string = process.platform === "win32" ? ";" : ":"): { cmd: string; args: string[] } {
+  const dirs = [dirname(execPath), ...pathEnv.split(pathSep).filter(Boolean)];
+  for (const bin of dirs) {
+    for (const cli of [join(bin, "node_modules", "npm", "bin", "npx-cli.js"), join(bin, "..", "lib", "node_modules", "npm", "bin", "npx-cli.js")]) {
+      if (exists(cli)) return { cmd: execPath, args: [cli] };
+    }
   }
   return { cmd: "npx", args: [] };
 }
