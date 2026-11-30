@@ -5,7 +5,7 @@ knowledge from an OKF bundle or an Agent Skills folder, review what the curator 
 coding agents look for them, and connect agents over MCP.
 
 ```bash
-npm install -g @supaknowledge/cli        # Node 22.12+ (once published)
+npm install -g @supaknowledge/cli        # Node 22.12+
 kf --help
 kf <command> --help
 ```

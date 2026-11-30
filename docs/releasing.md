@@ -19,9 +19,9 @@ Provenance needs nothing else: the `npm` job already has `id-token: write`, and 
 
 ### PyPI
 
-1. On [pypi.org](https://pypi.org), under **Your account → Publishing**, add a pending trusted publisher (the project
-   does not exist yet): PyPI project `supaknowledge`, owner `alvarofc`, repository `supaknowledge`, workflow
-   `release.yml`, environment `pypi`.
+1. On [pypi.org](https://pypi.org), under **Your account → Publishing**, add a trusted publisher (a pending one if
+   the project does not exist yet; `supaknowledge` has had one since 0.1.0): PyPI project `supaknowledge`, owner
+   `alvarofc`, repository `supaknowledge`, workflow `release.yml`, environment `pypi`.
 2. In the GitHub repository: **Settings → Environments → New environment**, name `pypi`. Add required reviewers if a
    person should approve each PyPI upload.
 
