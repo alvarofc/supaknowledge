@@ -5,6 +5,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, normalize, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import type { Env } from "../config.ts";
 import { CliError, type FetchFn } from "../context.ts";
@@ -16,6 +17,15 @@ const DEFAULT_SUPABASE_RANGE = "^3.4.0";
 const TAG_RE = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 export const isSourceTree = (dir: string): boolean => SOURCE_PATHS.every((p) => existsSync(join(dir, p)));
+
+/**
+ * The deploy payload build.mjs ships next to dist/kf.js (dist/payload): the supabase/ tree of the release this kf was
+ * published from. Null when running from source, where there is none.
+ */
+export function bundledSource(moduleUrl: string = import.meta.url): string | null {
+  const dir = join(dirname(fileURLToPath(moduleUrl)), "payload");
+  return isSourceTree(dir) ? dir : null;
+}
 
 export function cacheDir(env: Env): string {
   const base = env.XDG_CACHE_HOME || join(env.HOME || homedir(), ".cache");

@@ -7,7 +7,7 @@ Supabase.
 ## Deploy with `kf deploy` (recommended)
 
 The shortest path needs only the CLI and a browser: it signs in with Supabase, lets you pick or create a project, and
-deploys the release that matches the CLI ([`--login`](#deploy-with-kf-deploy---login)):
+deploys the migrations and Edge Functions shipped with the CLI ([`--login`](#deploy-with-kf-deploy---login)):
 
 ```bash
 npm install -g @supaknowledge/cli
@@ -25,10 +25,11 @@ kf deploy --project-ref <project-ref> --env-file ./hosted.env --studio-url https
 
 **What it deploys.** In a clone of this repository (after `npm install && npm run build:cli`), kf deploys that clone
 with its own Supabase CLI, after checking that `supabase/functions/_shared/core` matches `packages/core`. Anywhere
-else it downloads the GitHub release that matches the CLI's version (`--source v<version>` picks another), caches it
-in `~/.cache/supaknowledge/source/<tag>` (or `$XDG_CACHE_HOME`), and runs the Supabase CLI through
-`npx supabase@<the version the release pins>`, so Node is the only requirement. `--dir <path>` points at a clone
-elsewhere.
+else it deploys the `supabase/` tree (config, migrations, functions) that ships inside `@supaknowledge/cli`, so the
+CLI and the backend it deploys are always the same version, and runs the Supabase CLI through
+`npx supabase@<the version the repository pins>`: Node is the only requirement. `--source v<version>` deploys another
+release instead, downloaded from GitHub and cached in `~/.cache/supaknowledge/source/<tag>` (or `$XDG_CACHE_HOME`).
+`--dir <path>` points at a clone elsewhere.
 
 It runs the steps below for you, printing `[n/7]` with ✓, skipped or ✗ for each, and stops at the first failure.
 In a clone, before step 1 it checks that the repository's Supabase CLI is installed (`npm install`) and that

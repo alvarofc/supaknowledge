@@ -17,10 +17,11 @@ contain breaking changes.
 
 ### Added
 
-- **`kf deploy` without a clone.** Outside a clone of the repository it downloads the GitHub release that matches the
-  CLI (`--source v<version>` for another), caches it in `~/.cache/supaknowledge/source`, and runs the Supabase CLI
-  through npx, so `npm install -g @supaknowledge/cli && kf deploy --login` is the whole setup. In a clone it deploys
-  the clone, as before.
+- **`kf deploy` without a clone.** `@supaknowledge/cli` ships the `supabase/` tree (config, migrations, functions) it
+  was built with, and outside a clone `kf deploy` deploys that tree, running the Supabase CLI through npx. So
+  `npm install -g @supaknowledge/cli && kf deploy --login` is the whole setup, and the CLI and the backend it deploys
+  are always one version. `--source v<version>` deploys another release, downloaded from GitHub and cached. In a
+  clone it deploys the clone, as before.
 - **supaknowledge.com**: the landing page (`apps/site`, Astro on Cloudflare Workers).
 
 ## [0.1.0] - 2026-11-29

@@ -46,6 +46,8 @@ export interface Io {
   run?: RunFn;
   /** Random hex string of `bytes` bytes. Default: node:crypto. Injected by tests. */
   randomHex?: (bytes: number) => string;
+  /** The deploy payload shipped with kf (`kf deploy` outside a clone); null for none. Default: dist/payload. Injected by tests. */
+  bundledSource?: string | null;
   /** Open a URL in the browser (`kf deploy --login`). Default: open / xdg-open / start. Injected by tests. */
   openBrowser?: (url: string) => Promise<void>;
 }

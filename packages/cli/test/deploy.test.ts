@@ -401,6 +401,23 @@ describe("kf deploy", () => {
     assert.match(r.stderr, /expected the project's custom KF_PUBLIC_URL/);
   });
 
+  it("outside a clone: deploys the payload shipped with kf, through npx, without any download", async () => {
+    const { h, dir, b } = setup();
+    const payload = join(h.dir, "payload");
+    cpSync(join(dir, "supabase"), join(payload, "supabase"), { recursive: true });
+    writeFileSync(join(payload, "package.json"), JSON.stringify({ devDependencies: { supabase: "^3.5.0" } }));
+    h.io.bundledSource = payload;
+    const away = join(h.dir, "elsewhere");
+    mkdirSync(away);
+    const r = await h.runIn(away, "deploy", "--project-ref", REF);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stderr, /Deploying supaknowledge 0\.0\.0-dev \(shipped with this kf\)/);
+    assert.equal(b.runs.length, 2);
+    assert.equal(b.runs[0]!.cwd, payload);
+    for (const run of b.runs) assert.ok(run.args.includes("supabase@^3.5.0"), run.args.join(" "));
+    assert.equal(h.calls.filter((c) => c.url.startsWith("https://codeload.github.com/")).length, 0);
+  });
+
   it("outside a clone: downloads the release once, caches it, and runs the Supabase CLI through npx", async () => {
     const { h, dir, b } = setup();
     writeFileSync(join(dir, "package.json"), JSON.stringify({ devDependencies: { supabase: "^3.9.0" } }));
