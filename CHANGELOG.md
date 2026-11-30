@@ -23,17 +23,20 @@ now has a regression test):
 - **Concept paths can no longer collide through normalization.** `guides/skill`, `guides/SKILL` and `guides.md` all
   normalized to `guides`: a flag could be stored under another concept's (wider) audience, the curator could apply an
   edit to the wrong concept, and Studio's Ask could record restricted text in a trace readable by every reviewer.
-  New paths may not end in `.md`, `skill` or `index` (any case); the database's flag lookup and the curator match a
-  concept's exact path first; Ask does not record a turn whose concepts it cannot match.
+  New paths may not end in `.md`, `skill` or `index` (any case); concepts and pending proposals that already have such
+  a path keep working (only new paths are checked). The database's flag lookup, the curator (ops, `superseded_by`,
+  `concept:` citations) and Ask match a concept's exact path first; Ask does not record a turn whose concepts it
+  cannot match.
 - **No restricted chunk outlives an approved widening.** Search read the previous revision's chunks under the new
   audience until the embed worker rewrote them; they are now dropped when the revision (or a document's content)
   changes.
 - **A document is never widened to a disjoint source audience.** It is retracted, as docs/connectors.md describes.
-- **Import fails closed on an audience it cannot read** (`{g: x}`, `42`, `true`, blank): such a concept is skipped
-  with a warning instead of imported as public.
+- **Import fails closed on an audience it cannot read**: a key left empty (YAML `null`), an empty, whitespace-only or
+  comma-only string, a number, a boolean, a mapping, or a list with anything but slugs. Such a concept is skipped with a
+  warning instead of imported as public; only an absent key or an explicit `[]` means public.
 - **`kf pull` never writes outside its folders**, even when a server sends `../` paths.
-- **A committed `.supaknowledge.json` cannot redirect `SUPAKNOWLEDGE_TOKEN`:** kf refuses to send the token to a
-  URL that only the project file names (set `SUPAKNOWLEDGE_URL`).
+- **A committed `.supaknowledge.json` cannot redirect a credential:** kf refuses to send `SUPAKNOWLEDGE_TOKEN` or a
+  saved session to a URL that only the project file names (set `SUPAKNOWLEDGE_URL`, `--url`, or log in with `--url`).
 
 ### Changed
 

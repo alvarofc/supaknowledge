@@ -105,10 +105,10 @@ export function normalizePath(p: unknown): string | null {
   const n = p
     .trim()
     .replace(/^\.?\/+/, "")
+    .replace(/\/+$/, "")
     .replace(/\/SKILL\.md$/i, "")
     .replace(/\.md$/i, "")
-    .replace(/\/SKILL$/i, "")
-    .replace(/\/+$/, "");
+    .replace(/\/SKILL$/i, "");
   return n ? n : null;
 }
 

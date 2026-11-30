@@ -182,6 +182,15 @@ async function exportCmd(ctx: Ctx, dir: string, opts: { public?: boolean; force?
 }
 
 /** Map an exported bundle to the skills layout agents scan: <skills-dir>/<name>/SKILL.md (+ files). */
+/**
+ * A server path under a pull directory. Not posix.join: join would collapse a server-sent "../" before
+ * writeManaged's unsafe-path check (safeRelPath) could see and skip it. Empty and "." segments are dropped as join
+ * did, so manifest keys stay the same as before.
+ */
+export function underDir(dir: string, serverPath: string): string {
+  return [dir, ...serverPath.split("/").filter((s) => s !== "" && s !== ".")].join("/");
+}
+
 export function skillTargets(files: BundleFile[], skillsDir: string): WriteTarget[] {
   const skillDirs = files.filter((f) => /(^|\/)SKILL\.md$/.test(f.path)).map((f) => f.path.replace(/\/?SKILL\.md$/, ""));
   const out: WriteTarget[] = [];
@@ -189,9 +198,7 @@ export function skillTargets(files: BundleFile[], skillsDir: string): WriteTarge
     const name = d.split("/").pop() || "skill";
     for (const f of files) {
       if (d ? f.path.startsWith(d + "/") : f.path === "SKILL.md") {
-        // concatenated, not posix.join: join would collapse a server-sent "../" before writeManaged's unsafe-path
-        // check (safeRelPath) could see and skip it
-        out.push({ path: `${skillsDir}/${name}/${d ? f.path.slice(d.length + 1) : f.path}`, data: toBuffer(f) });
+        out.push({ path: underDir(skillsDir, `${name}/${d ? f.path.slice(d.length + 1) : f.path}`), data: toBuffer(f) });
       }
     }
   }
@@ -226,8 +233,7 @@ async function pullCmd(
   const files = await exportFiles(ctx, sp, false);
   const targets: WriteTarget[] = [];
   if (opts.skills) targets.push(...skillTargets(files, skillsDir));
-  // concatenated for the same reason as in skillTargets: a "../" from the server must reach safeRelPath intact
-  if (opts.bundle) targets.push(...files.map((f) => ({ path: `${bundleDir}/${f.path}`, data: toBuffer(f) })));
+  if (opts.bundle) targets.push(...files.map((f) => ({ path: underDir(bundleDir, f.path), data: toBuffer(f) })));
   const scopes = [opts.skills ? skillsDir + "/" : null, opts.bundle ? bundleDir + "/" : null].filter((x): x is string => Boolean(x));
 
   const report = writeManaged(root, join(root, ".supaknowledge", "manifest.json"), targets, {

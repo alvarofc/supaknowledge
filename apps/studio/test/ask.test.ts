@@ -539,4 +539,5 @@ test("Ask's parser cannot be steered by concept text: every path line counts, on
   ].join("\n");
   const exposed = exposedConceptPaths([call("read_concept", { path: "open/page" }, output)]).sort();
   for (const p of ["open/page", "secret/plan", "other/real"]) assert.ok(exposed.includes(p), `${p} in ${exposed.join(", ")}`);
+  assert.ok(!exposed.includes("fake/one"), "a backlinks list inside the body is not the real one");
 });

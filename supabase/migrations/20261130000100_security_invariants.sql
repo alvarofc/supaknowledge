@@ -95,21 +95,55 @@ alter table public.concept_files add constraint concept_files_storage_path_check
   check (storage_path = space_id::text || '/' || concept_id::text || '/' || path) not valid;
 
 -- ---------------------------------------------------------------------------------------------------------
--- 3. concept paths: no suffix that normalization strips
+-- 3. concept paths: new ones never end in a suffix that normalization strips
 -- ---------------------------------------------------------------------------------------------------------
-create or replace function private.valid_concept_path(p text) returns boolean
-language sql immutable as $$
-  select p is not null
-    and p ~ '^[A-Za-z0-9_][A-Za-z0-9_./-]*$'
-    and p !~ '\.\.'
-    and p !~* '\.md$'
-    and p !~* '(^|/)(skill|index)$'
-    and p !~ '(^|/)\.?(/|$)'
-    and length(p) <= 512;
+-- Enforced for new paths only (a new concept, a path change, a create or move op), by triggers rather than by
+-- changing valid_concept_path or the CHECK constraints: Postgres re-checks a CHECK on every UPDATE of a row, so
+-- concepts and pending ops that already have such a path could otherwise not be edited or applied at all.
+create or replace function private.reserved_concept_path(p text) returns boolean
+language sql immutable set search_path = '' as $$
+  select p is not null and (p ~* '\.md$' or p ~* '(^|/)(skill|index)$' or length(p) > 512);
 $$;
 
-alter table public.concepts drop constraint concepts_path_check;
-alter table public.concepts add constraint concepts_path_check check (private.valid_concept_path(path)) not valid;
+create or replace function private.refuse_reserved_concept_path() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_table_name = 'concepts' then
+    if (tg_op = 'INSERT' or new.path is distinct from old.path) and private.reserved_concept_path(new.path) then
+      raise exception 'concept path "%" ends in .md, skill or index (or is longer than 512): those are reserved', new.path
+        using errcode = '23514';
+    end if;
+  elsif new.op = 'create' and private.reserved_concept_path(new.path) then
+    raise exception 'concept path "%" ends in .md, skill or index (or is longer than 512): those are reserved', new.path
+      using errcode = '23514';
+  elsif new.op = 'move' and private.reserved_concept_path(new.new_path) then
+    raise exception 'concept path "%" ends in .md, skill or index (or is longer than 512): those are reserved', new.new_path
+      using errcode = '23514';
+  end if;
+  return new;
+end;
+$$;
+create or replace trigger concepts_reserved_path before insert or update of path on public.concepts
+  for each row execute function private.refuse_reserved_concept_path();
+create or replace trigger proposal_ops_reserved_path before insert on public.proposal_ops
+  for each row execute function private.refuse_reserved_concept_path();
+revoke execute on function private.refuse_reserved_concept_path() from public, anon, authenticated;
+
+-- trailing slashes go first, so "guides/skill/" normalizes like "guides/skill" (mirrors normalizeConceptPath)
+create or replace function private.normalize_concept_path(p_path text) returns text
+language sql immutable parallel safe set search_path = '' as $$
+  select nullif(
+    regexp_replace(
+      regexp_replace(
+        regexp_replace(
+          regexp_replace(
+            regexp_replace(trim(p_path), '^(\./|/)+', ''),
+            '/+$', ''),
+          '/SKILL\.md$', '', 'i'),
+        '\.md$', '', 'i'),
+      '/SKILL$', '', 'i'),
+    '');
+$$;
 
 create or replace function public.flag_knowledge(p_space uuid, p_kind public.flag_kind, p_observation text, p_concept_path text default null::text, p_query text default null::text, p_suggested_fix text default null::text, p_trace uuid default null::uuid, p_evidence jsonb default '{}'::jsonb)
 returns uuid

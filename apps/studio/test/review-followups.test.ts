@@ -154,3 +154,10 @@ test("mergeSettingsUpdate repairs an untouched field whose stored value is malfo
   const other = { curator: { enabled: false, model: "a", flag_threshold: 3 } };
   assert.equal((mergeSettingsUpdate(other, draft, base, other).curator as { enabled: boolean }).enabled, false);
 });
+
+test("validateConceptPath refuses the endings normalization strips, in any case, and paths over 512", () => {
+  for (const bad of ["Foo.MD", "notes.md", "guides/SKILL", "guides/skill", "a/index", "a/Index", "index", "a".repeat(513)]) {
+    assert.notEqual(validateConceptPath(bad), null, bad);
+  }
+  for (const ok of ["guides", "skills/payroll", "a/indexes", "skill-guides/x", "notes.mdx", "a".repeat(512)]) assert.equal(validateConceptPath(ok), null, ok);
+});

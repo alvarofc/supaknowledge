@@ -3,7 +3,7 @@
 -- and documents widened to a disjoint source audience.
 begin;
 \ir _fixture.psql
-select plan(36);
+select plan(42);
 
 -- ---------------------------------------------------------------------------------------------------------
 -- 1. a deleted group's id can never be used again, and group ids are immutable
@@ -46,7 +46,8 @@ select lives_ok(format($$ insert into public.concept_files (concept_id, space_id
   values (%L, %L, 'scripts/run.sh', %L) $$, tests.id('c_pub'), tests.id('s1'), tests.id('s1') || '/' || tests.id('c_pub') || '/scripts/run.sh'),
   'a plain relative path with its own prefix is accepted');
 select throws_ok(format($$ insert into public.concept_files (concept_id, space_id, path, storage_path)
-  values (%L, %L, %L, 'x') $$, tests.id('c_pub'), tests.id('s1'), p), '23514', null, 'refused file path: ' || p)
+  values (%L, %L, %L, %L) $$, tests.id('c_pub'), tests.id('s1'), p, tests.id('s1') || '/' || tests.id('c_pub') || '/' || p),
+  '23514', 'new row for relation "concept_files" violates check constraint "concept_files_path_check"', 'refused file path: ' || p)
 from unnest(array['.%2e/.%2e/x/calc.py', '%2e%2e/x', 'a/%2E%2E/b', 'a?b', 'a#b', 'a\b', './x', 'a//b', 'a/./b', 'x/']) p;
 select throws_ok(format($$ insert into public.concept_files (concept_id, space_id, path, storage_path)
   values (%L, %L, 'calc.py', %L) $$, tests.id('c_pub'), tests.id('s1'), tests.id('s1') || '/' || tests.id('c_fin') || '/calc.py'),
@@ -58,16 +59,22 @@ select throws_ok(format($$ insert into public.concept_files (concept_id, space_i
 select throws_ok(format($$ insert into public.concepts (space_id, path, kind, type, title, body)
   values (%L, %L, 'skill', 'Skill', 't', 'b') $$, tests.id('s1'), p), '23514', null, 'refused concept path: ' || p)
 from unnest(array['skills/payroll/SKILL', 'skills/payroll/skill', 'finance/board.Md', 'notes.MD', 'a/index', 'a/Index']) p;
-select ok(private.valid_concept_path('skills/payroll') and private.valid_concept_path('a/indexes') and private.valid_concept_path('skill-guides/x'),
+select ok(not private.reserved_concept_path('skills/payroll') and not private.reserved_concept_path('a/indexes')
+  and not private.reserved_concept_path('skill-guides/x') and private.reserved_concept_path('a/SKILL') and private.reserved_concept_path('x.Md'),
   'ordinary paths that merely contain skill or index are fine');
+select is(private.normalize_concept_path('guides/skill/'), 'guides', 'a trailing slash does not hide the suffix from normalization');
 
 -- a concept from before the rule (the constraint is NOT VALID, so it can exist) keeps its own flags
 select tests.as_postgres();
-alter table public.concepts drop constraint concepts_path_check;
+alter table public.concepts disable trigger concepts_reserved_path;
 insert into public.concepts (space_id, path, kind, type, title, body, audience) values
   (tests.id('s1'), 'skills/payroll', 'skill', 'Skill', 'payroll public', 'public payroll skill', '{}'),
   (tests.id('s1'), 'skills/payroll/SKILL', 'skill', 'Skill', 'payroll fin', 'SECRET payroll procedure', array[tests.id('g_fin')]);
-alter table public.concepts add constraint concepts_path_check check (private.valid_concept_path(path)) not valid;
+alter table public.concepts enable trigger concepts_reserved_path;
+select lives_ok($$ update public.concepts set body = 'still editable' where path = 'skills/payroll/SKILL' $$,
+  'a concept from before the rule can still be edited (only new paths are checked)');
+select throws_ok($$ update public.concepts set path = 'skills/payroll/Skill' where path = 'skills/payroll/SKILL' $$,
+  '23514', null, 'but not moved to another reserved path');
 select tests.as_user('fin_reader');
 select lives_ok($$ select public.flag_knowledge(tests.id('s1'), 'incorrect', 'SECRET payroll step 3 leaks salaries', 'skills/payroll/SKILL') $$,
   'a finance reader flags the restricted legacy concept by its exact path');
@@ -76,6 +83,20 @@ select is((select c.path from public.flags f join public.concepts c on c.id = f.
   'skills/payroll/SKILL', 'the flag is attached to that concept, not to the public skills/payroll');
 select is((select audience from public.flags where observation like 'SECRET payroll%'), array[tests.id('g_fin')],
   'and carries its finance audience');
+
+-- a pending op on such a concept still applies, and a new create op with a reserved path is refused
+select tests.as_user('fin_editor');
+select throws_ok($$ select public.create_proposal(tests.id('s1'), 'New reserved', '', 'low',
+  '[{"op":"create","path":"guides/SKILL","after":{"kind":"domain","type":"T","title":"t","body":"b"}}]'::jsonb, '[]') $$,
+  '22023', null, 'a create op with a reserved path is refused');
+select public.create_proposal(tests.id('s1'), 'Fix legacy payroll', '', 'low',
+  jsonb_build_array(jsonb_build_object('op', 'update', 'path', 'skills/payroll/SKILL', 'after', jsonb_build_object('body', 'Payroll v2.'))), '[]');
+select tests.as_postgres();
+select tests.put('p_legacy', (select id from public.proposals where title = 'Fix legacy payroll'));
+select tests.as_user('fin_admin');
+select is((public.apply_proposal(tests.id('p_legacy'), 'ok')).status::text, 'applied', 'an update op on a legacy path applies');
+select tests.as_postgres();
+select is((select body from public.concepts where path = 'skills/payroll/SKILL'), E'Payroll v2.', 'to that concept, not to skills/payroll');
 
 -- ---------------------------------------------------------------------------------------------------------
 -- 4. after an approved widening, no chunk of the restricted revision stays readable

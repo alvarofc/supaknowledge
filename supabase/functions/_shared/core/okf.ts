@@ -115,10 +115,12 @@ export function importBundle(files: BundleFile[], audienceMap: AudienceMap = ide
 
   // Fail closed: a concept restricted to a group we cannot resolve is skipped, never imported as public. That
   // includes a value that is not a list of group slugs at all ({g: x}, 42, true, " "): it was meant to restrict.
+  // Only an absent key means "no restriction": a key left blank (YAML null), an empty or comma-only string, or anything
+  // that is not a list of slugs was an attempt to restrict, so the concept is skipped. An explicit [] is public.
   const toAudience = (v: unknown, where: string): Audience | null => {
-    if (v === undefined || v === null) return [];
+    if (v === undefined) return [];
     const wellFormed =
-      (Array.isArray(v) && v.every((x) => typeof x === "string" && x.trim() !== "")) || (typeof v === "string" && v.trim() !== "");
+      (Array.isArray(v) && v.every((x) => typeof x === "string" && x.trim() !== "")) || (typeof v === "string" && asStringArray(v).length > 0);
     if (!wellFormed) {
       warnings.push(`${where}: skipped, its audience is not a list of group slugs (${JSON.stringify(v)})`);
       return null;
@@ -399,14 +401,12 @@ export function exportBundle(concepts: ExportConcept[], opts: ExportOptions): Bu
 }
 
 /**
- * A storable concept path (the database's concepts_path_check; private.valid_concept_path also caps it at 512):
- * letters, digits, _ . / -, starting with a letter, digit or _; no "..", no ".md" suffix, and no empty or "."
- * segment ("a//b", "a/./b", trailing "/"). Reserved names (index, log) are checked separately.
- */
-/**
- * Mirrors private.valid_concept_path. A path never ends in ".md" or in a "skill" or "index" segment, in any case:
- * those are the suffixes path normalization strips (SKILL.md, index.md), so "guides/skill" and "guides" would be
- * one concept to every reader of a written path.
+ * A path for a new concept, as the database accepts one (concepts_path_check plus private.reserved_concept_path):
+ * letters, digits, _ . / -, starting with a letter, digit or _; no ".."; no empty or "." segment ("a//b", "a/./b",
+ * trailing "/"); at most 512 characters; and no ending in ".md" or in a "skill" or "index" segment, in any case.
+ * Those endings are what a written path carries for a file (metrics/arr.md, skills/x/SKILL.md, a folder's index.md):
+ * normalization and link resolution strip them, so "guides/skill" and "guides" would otherwise be one concept to
+ * every reader of a written path. Reserved names (index, log) inside a path are checked separately.
  */
 export function isValidConceptPath(path: string): boolean {
   return (
@@ -423,7 +423,7 @@ export function isValidConceptPath(path: string): boolean {
 export function lintConcept(d: Partial<ConceptDraft> & { path: string }, files: ConceptFile[] = []): string[] {
   const problems: string[] = [];
   if (!isValidConceptPath(d.path)) {
-    problems.push(`invalid path "${d.path}" (use letters, digits, _ . / -; no empty or "." segments, no ".md")`);
+    problems.push(`invalid path "${d.path}" (use letters, digits, _ . / -; no empty or "." segments; at most 512 characters; it cannot end in ".md", "skill" or "index", in any case)`);
   }
   if (d.path.split("/").some((s) => s === "index" || s === "log")) problems.push(`"index" and "log" are reserved names`);
   if (d.type !== undefined && !d.type.trim()) problems.push("type is required");
