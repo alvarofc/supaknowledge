@@ -189,7 +189,8 @@ More: [getting started](docs/getting-started.md).
 Alpha (0.1). Most of the [build plan](docs/DESIGN.md#10-build-plan) is implemented and tested: the loop end to end,
 trace ingest and correction mining (including Postgres errors from the Supabase MCP server's `execute_sql`), Studio
 with the review inbox, policies and auto-apply, six source connectors, staleness sweeps, multiple spaces, the health
-dashboard and evals of the same agent before and after curator runs. Packages are not published to npm or PyPI yet; see [CHANGELOG.md](CHANGELOG.md).
+dashboard and evals of the same agent before and after curator runs. `@supaknowledge/cli`, `@supaknowledge/sdk` and
+`@supaknowledge/mastra` are on npm and `supaknowledge` is on PyPI; see [CHANGELOG.md](CHANGELOG.md).
 
 Not built yet: evals over many curator runs (flag rate per concept over time; today one run between two phases on a
 fixed task set), automatic git sync of OKF bundles (today: `kf export` / `kf pull` / `kf import`), OKF Attested Computations for data-access
