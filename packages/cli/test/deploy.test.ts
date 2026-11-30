@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { AUTH_SETTINGS } from "../src/commands/deploy.ts";
 import type { RunFn } from "../src/context.ts";
-import { cmdQuote, extractTo, npxCommand, releaseSource, untarGz } from "../src/deploy/source.ts";
+import { cmdArg, extractTo, npxCommand, rangeForCmd, releaseSource, untarGz } from "../src/deploy/source.ts";
 import { configWithoutSecrets, jsoncToJson, lineRedactor, mergeAllowList, parseDotenv, parseFunctionSizes, redactor, selectEnvSecrets, sqlLiteral } from "../src/deploy/lib.ts";
 import { harness, json, type Call, type Harness } from "./helpers.ts";
 
@@ -319,13 +319,19 @@ describe("release source", () => {
     // next to node
     assert.deepEqual(npxCommand("/n/bin/node", has("/n/bin/node_modules/npm/bin/npx-cli.js"), "", "linux"), { cmd: "/n/bin/node", args: ["/n/bin/node_modules/npm/bin/npx-cli.js"], cmdShell: false });
     // npm elsewhere on PATH (lib layout)
-    assert.deepEqual(npxCommand("/n/bin/node", has("/opt/npm/lib/node_modules/npm/bin/npx-cli.js"), "/usr/bin:/opt/npm/bin", "darwin").args, ["/opt/npm/lib/node_modules/npm/bin/npx-cli.js"]);
+    assert.deepEqual(npxCommand("/n/bin/node", has("/opt/npm/lib/node_modules/npm/bin/npx-cli.js"), "/usr/bin:/opt/npm/bin", "darwin"), { cmd: "/n/bin/node", args: ["/opt/npm/lib/node_modules/npm/bin/npx-cli.js"], cmdShell: false });
     // nothing found: bare npx on POSIX, cmd.exe on Windows (never a bare npx.cmd spawn)
     assert.deepEqual(npxCommand("/n/bin/node", has(), "/usr/bin", "linux"), { cmd: "npx", args: [], cmdShell: false });
     assert.deepEqual(npxCommand("C:/node/node.exe", has(), "C:/x;C:/y", "win32", "C:/Windows/system32/cmd.exe"), { cmd: "C:/Windows/system32/cmd.exe", args: ["/d", "/c", "npx"], cmdShell: true });
-    assert.equal(cmdQuote("supabase@^3.4.0"), "supabase@^^3.4.0");
-    assert.equal(cmdQuote("a&b|c<d>e(f)%g!"), "a^&b^|c^<d^>e^(f^)^%g^!");
-    assert.equal(cmdQuote("--remote=abcdefghijklmnopqrst"), "--remote=abcdefghijklmnopqrst");
+    // through cmd.exe: ranges lose the caret (npm hyphen ranges mean the same), spaced args are left to Node's quoting,
+    // and anything cmd would reinterpret is refused
+    assert.equal(rangeForCmd("^3.4.0"), "3.4.0 - 3");
+    assert.equal(rangeForCmd("~3.4.0"), "3.4.0 - 3.4");
+    assert.equal(rangeForCmd("3.4.0"), "3.4.0");
+    assert.equal(cmdArg("supabase@3.4.0 - 3"), "supabase@3.4.0 - 3");
+    assert.equal(cmdArg("--remote=abcdefghijklmnopqrst"), "--remote=abcdefghijklmnopqrst");
+    assert.equal(cmdArg("C:\\Users\\Jo Doe\\Temp\\kf-deploy-x"), "C:\\Users\\Jo Doe\\Temp\\kf-deploy-x");
+    for (const bad of ["supabase@^3.4.0", "a&b", "x|y", "%PATH%", "(x)"]) assert.throws(() => cmdArg(bad), /cannot pass/);
   });
 
   it("a cache path that is not a release is never deleted: kf stops and names it", async () => {

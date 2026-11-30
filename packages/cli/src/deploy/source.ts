@@ -198,7 +198,7 @@ export function supabaseRange(dir: string): string {
 /**
  * How to run `npx` without a shell (Windows cannot spawn npx.cmd without one): node running npm's npx-cli.js, found
  * next to node, else next to any `npx` on PATH (npm's two layouts: <dir>/node_modules/npm and <dir>/../lib/node_modules/npm).
- * Otherwise the bare `npx` on macOS and Linux, and `cmd.exe /d /c npx` on Windows (`cmdShell`: quote with cmdQuote).
+ * Otherwise the bare `npx` on macOS and Linux, and `cmd.exe /d /c npx` on Windows (`cmdShell`: see cmdArg and rangeForCmd).
  */
 export function npxCommand(
   execPath: string,
@@ -214,10 +214,31 @@ export function npxCommand(
       if (exists(cli)) return { cmd: execPath, args: [cli], cmdShell: false };
     }
   }
-  // Windows cannot spawn npx.cmd without a shell: go through cmd.exe, whose arguments then need cmdQuote
+  // Windows cannot spawn npx.cmd without a shell: go through cmd.exe, whose arguments then need cmdArg / rangeForCmd
   if (platform === "win32") return { cmd: comSpec, args: ["/d", "/c", "npx"], cmdShell: true };
   return { cmd: "npx", args: [], cmdShell: false };
 }
 
-/** An argument for cmd.exe: its metacharacters (^ & | < > ( ) % !) escaped with ^, so `supabase@^3.4.0` survives. */
-export const cmdQuote = (arg: string): string => arg.replace(/[\^&|<>()%!]/g, "^$&");
+/**
+ * An argument for `cmd.exe /c npx` (npx.cmd, a batch file that re-parses its arguments, so escaping cannot be done
+ * reliably): an argument with spaces is wrapped in quotes by Node and passes through literally; one without spaces
+ * must contain no cmd metacharacter, else this throws rather than guess.
+ */
+export function cmdArg(arg: string): string {
+  if (/\s/.test(arg) && !arg.includes('"')) return arg;
+  if (/[\^&|<>()%!"]/.test(arg)) {
+    throw new CliError(`cannot pass ${JSON.stringify(arg)} through cmd.exe to npx`, {
+      hint: "install Node.js with npm next to node.exe (the official installer does), or run kf deploy from a clone after npm install",
+    });
+  }
+  return arg;
+}
+
+/** A version range without cmd metacharacters: ^a.b.c (a ≥ 1) as npm's equivalent hyphen range "a.b.c - a", ~a.b.c as "a.b.c - a.b". */
+export function rangeForCmd(range: string): string {
+  const caret = /^\^([1-9]\d*)\.(\d+)\.(\d+)$/.exec(range);
+  if (caret) return `${caret[1]}.${caret[2]}.${caret[3]} - ${caret[1]}`;
+  const tilde = /^~(\d+)\.(\d+)\.(\d+)$/.exec(range);
+  if (tilde) return `${tilde[1]}.${tilde[2]}.${tilde[3]} - ${tilde[1]}.${tilde[2]}`;
+  return range;
+}

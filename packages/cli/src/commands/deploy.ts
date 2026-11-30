@@ -19,7 +19,7 @@ import { CliError, type Ctx, type RunFn } from "../context.ts";
 import type { Runner } from "../program.ts";
 import { AccountApi, ApiError, ManagementApi, type AuthConfig, type Organization, type ProjectSummary } from "../deploy/api.ts";
 import { oauthSetup, supabaseAccessToken } from "../deploy/oauth.ts";
-import { bundledSource, cmdQuote, findSourceRoot, isSourceTree, npxCommand, releaseSource, releaseTag, supabaseRange } from "../deploy/source.ts";
+import { bundledSource, cmdArg, findSourceRoot, isSourceTree, npxCommand, rangeForCmd, releaseSource, releaseTag, supabaseRange } from "../deploy/source.ts";
 import { VERSION } from "../version.ts";
 import {
   configWithoutSecrets,
@@ -325,9 +325,10 @@ async function deploy(ctx: Ctx, opts: DeployOpts): Promise<void> {
     if (external) {
       const range = supabaseRange(dir);
       const npx = npxCommand(process.execPath);
-      // through cmd.exe (Windows without npx-cli.js), arguments Node does not wrap in quotes need cmd's escaping
-      const quote = npx.cmdShell ? (a: string) => (/[\s"]/.test(a) ? a : cmdQuote(a)) : (a: string) => a;
-      return { cmd: npx.cmd, args: [...npx.args, ...["--yes", `supabase@${range}`].map(quote)], label: `Supabase CLI ${range} through npx`, quote };
+      // through cmd.exe (Windows without npx-cli.js): no caret in the range, and no argument cmd would reinterpret
+      const quote = npx.cmdShell ? cmdArg : (a: string) => a;
+      const spec = `supabase@${npx.cmdShell ? rangeForCmd(range) : range}`;
+      return { cmd: npx.cmd, args: [...npx.args, ...["--yes", spec].map(quote)], label: `Supabase CLI ${range} through npx`, quote };
     }
     const bin = join(dir, "node_modules", ".bin", "supabase");
     if (!existsSync(bin)) throw new CliError(`the Supabase CLI was not found at ${relative(io.cwd, bin) || bin}`, { hint: `run npm install in ${dir}` });
