@@ -6,7 +6,7 @@ JWT. Edge Functions do not re-implement permissions; they call the database as t
 and the CLI only hide buttons.
 
 The model was designed in [DESIGN.md §5a](DESIGN.md#5a-access-control-supabase-auth--rls) and is pinned down by
-931 pgTAP tests ([below](#tests)).
+967 pgTAP tests ([below](#tests)).
 
 ## Principals
 
@@ -111,6 +111,10 @@ Where audiences come from:
 A group cannot be deleted while any audience (on knowledge, revisions, sources, documents, traces, flags or
 proposals) still names it: deleting it would lock that material away from everyone, owners included. Remove the
 group from those audiences first; Studio and `kf groups delete` show the database's error.
+
+Traces, closed flags and decided proposals may keep a deleted group's id; they are then readable by nobody through
+it. That holds because a group id is never used again: ids are immutable, and every deleted id is retired, so no
+one can create a group with it in another workspace.
 
 Removing someone from a workspace also removes their space memberships and group memberships in that workspace
 (a database trigger), so a former member keeps no access through a leftover grant. Space members and group members
@@ -331,6 +335,7 @@ material; every test file runs inside a transaction that is rolled back.
 | `17_realtime.test.sql` | 39 | Realtime Authorization: presence on `proposal:<id>` follows proposal visibility (audiences, roles, workspaces), never agents or OAuth client tokens, no broadcast; curator progress on `curator:<space>` for editors and up, sent only through `kf_curator_progress()` (service role, validated events) |
 | `18_graph_recap.test.sql` | 40 | `knowledge_graph()` and `knowledge_recap()` run as the caller: restricted concepts, flags, proposals and evidence are neither drawn nor counted for people outside their audience or role |
 | `19_demo_mode.test.sql` | 86 | Public demo: only workspace owners enable and disable it, anonymous visitors join as readers, read unrestricted knowledge, flag within the limits, and cannot see the workspace's members, groups, agents or profiles, create workspaces, send traces, add sources, run the curator, verify, invite, change settings or reset; converted visitors stay restricted; joins, resets and disabling are serialized; the reset and disabling clear visitor data |
+| `20_security_invariants.test.sql` | 36 | Fixes from the invariants audit: a deleted group's id is retired and cannot be recreated in any workspace, group ids are immutable; skill file paths refuse encoded dot segments, `?` and `#`, and `storage_path` is the row's own prefix; concept paths cannot end in `.md`, `skill` or `index` (any case) and flags match the exact path first; a widening drops the old revision's chunks; a document disjoint from its source's audience is retracted, also when brought back |
 
 Run them against a running local stack:
 

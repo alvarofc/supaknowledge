@@ -313,6 +313,24 @@ export function normalizeConceptPath(p: string): string {
   return p.trim().replace(/^(\.\/|\/)+/, "").replace(/\/SKILL\.md$/i, "").replace(/\.md$/i, "").replace(/\/SKILL$/i, "").replace(/\/+$/, "");
 }
 
+/** The path as written, without the leading "./" or "/" and the trailing "/": no suffix stripped. */
+export function cleanConceptPath(p: string): string {
+  return p.trim().replace(/^(\.\/|\/)+/, "").replace(/\/+$/, "");
+}
+
+/**
+ * The concept a written path means: the exact path when a concept has it (concepts created before paths ending in
+ * a "skill" or "index" segment or in ".md" were refused), else the normalized one. Without the exact match first,
+ * "guides/skill" and "guides" would be one concept to the curator.
+ */
+export function resolveConceptPath(p: string, known: { has(path: string): boolean }): string {
+  const exact = cleanConceptPath(p);
+  return known.has(exact) ? exact : normalizeConceptPath(p);
+}
+
+/** Both forms, for loading candidates before resolveConceptPath can pick. */
+const pathForms = (p: string): string[] => [...new Set([cleanConceptPath(p), normalizeConceptPath(p)])].filter(Boolean);
+
 async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let next = 0;
@@ -529,7 +547,7 @@ async function triage(ctx: TaskContext, task: CuratorTask): Promise<Record<strin
   const driftDocOf = await schemaDriftDocuments(store, spaceId, flags.filter((f) => f.concept_id && f.concept_path));
   for (const f of flags) {
     if (f.concept_id && f.concept_path) {
-      const c = clusterFor(normalizeConceptPath(f.concept_path));
+      const c = clusterFor(cleanConceptPath(f.concept_path));
       c.flag_ids.push(f.id);
       if (f.kind === "incorrect" || f.kind === "outdated") c.priority = "high";
       // a schema drift flag (opened by the database for a schema source, never by a user) brings the schema
@@ -772,7 +790,7 @@ async function loadEvidence(ctx: TaskContext, cluster: ClusterInput): Promise<{ 
   const spaceId = run.space_id;
   const flags = (await store.getFlags(cluster.flag_ids)).filter((f) => f.space_id === spaceId);
   const traceIds = [...new Set(flags.map((f) => f.trace_id).filter((x): x is string => !!x))].slice(0, 5);
-  const paths = [...new Set([...cluster.concept_paths, ...flags.map((f) => f.concept_path).filter((p): p is string => !!p)].map(normalizeConceptPath))];
+  const paths = [...new Set([...cluster.concept_paths, ...flags.map((f) => f.concept_path).filter((p): p is string => !!p)].flatMap(pathForms))];
   const [traces, documents, targets] = await Promise.all([
     store.getTraces(traceIds),
     store.getDocuments(cluster.document_ids),
@@ -932,7 +950,7 @@ export function buildProposal(
 
   const ops: ProposalOp[] = [];
   out.ops.forEach((o) => {
-    const path = normalizeConceptPath(o.path);
+    const path = resolveConceptPath(o.path, ev.targets);
     const existing = ev.targets.get(path);
     let opKind = o.op;
     if (opKind === "create" && existing) opKind = "update";
@@ -1154,7 +1172,8 @@ function researchTools(ctx: TaskContext, ev: Evidence, relatedByPath: Map<string
       description: "Read the full current body of an existing concept by path. Read a concept before updating it.",
       inputSchema: z.object({ path: z.string() }),
       execute: async ({ path }) => {
-        const [c] = await store.getConcepts(spaceId, [normalizeConceptPath(path)]);
+        const found = await store.getConcepts(spaceId, pathForms(path));
+        const c = found.find((x) => x.path === cleanConceptPath(path)) ?? found.find((x) => x.path === normalizeConceptPath(path));
         if (!c) return { error: `no concept at ${path}` };
         if (!ev.targets.has(c.path) && !scope.allows(c.audience)) return withheld;
         ev.targets.set(c.path, c);

@@ -135,7 +135,17 @@ export class Ctx {
   }
 
   url(): string {
-    const u = this.g.url ?? this.io.env.SUPAKNOWLEDGE_URL ?? this.profile().url ?? this.project()?.data.url;
+    const own = this.g.url ?? this.io.env.SUPAKNOWLEDGE_URL ?? this.profile().url;
+    const fromProject = own ? undefined : this.project()?.data.url;
+    // a committed .supaknowledge.json may not decide where a token from the environment is sent: anyone who can
+    // change the file (a pull request, a branch CI checks out) would receive the key
+    if (fromProject && this.io.env.SUPAKNOWLEDGE_TOKEN) {
+      throw new CliError(`SUPAKNOWLEDGE_TOKEN is set but the URL comes only from ${this.project()!.path}`, {
+        exitCode: 2,
+        hint: `set SUPAKNOWLEDGE_URL (or pass --url) to the project you mean; .supaknowledge.json cannot choose where the token goes`,
+      });
+    }
+    const u = own ?? fromProject;
     if (!u) throw new CliError("no Supaknowledge URL configured", { hint: "run `kf login --url <supabase-url> --publishable-key <key>` or set SUPAKNOWLEDGE_URL" });
     return u.replace(/\/+$/, "");
   }

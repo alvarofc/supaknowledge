@@ -189,7 +189,9 @@ export function skillTargets(files: BundleFile[], skillsDir: string): WriteTarge
     const name = d.split("/").pop() || "skill";
     for (const f of files) {
       if (d ? f.path.startsWith(d + "/") : f.path === "SKILL.md") {
-        out.push({ path: posix.join(skillsDir, name, d ? f.path.slice(d.length + 1) : f.path), data: toBuffer(f) });
+        // concatenated, not posix.join: join would collapse a server-sent "../" before writeManaged's unsafe-path
+        // check (safeRelPath) could see and skip it
+        out.push({ path: `${skillsDir}/${name}/${d ? f.path.slice(d.length + 1) : f.path}`, data: toBuffer(f) });
       }
     }
   }
@@ -224,7 +226,8 @@ async function pullCmd(
   const files = await exportFiles(ctx, sp, false);
   const targets: WriteTarget[] = [];
   if (opts.skills) targets.push(...skillTargets(files, skillsDir));
-  if (opts.bundle) targets.push(...files.map((f) => ({ path: posix.join(bundleDir, f.path), data: toBuffer(f) })));
+  // concatenated for the same reason as in skillTargets: a "../" from the server must reach safeRelPath intact
+  if (opts.bundle) targets.push(...files.map((f) => ({ path: `${bundleDir}/${f.path}`, data: toBuffer(f) })));
   const scopes = [opts.skills ? skillsDir + "/" : null, opts.bundle ? bundleDir + "/" : null].filter((x): x is string => Boolean(x));
 
   const report = writeManaged(root, join(root, ".supaknowledge", "manifest.json"), targets, {

@@ -113,8 +113,16 @@ export function importBundle(files: BundleFile[], audienceMap: AudienceMap = ide
   const bundle: ImportResult["bundle"] = {};
   const byPath = new Map(files.map((f) => [f.path.replace(/^\.?\//, ""), f]));
 
-  // Fail closed: a concept restricted to a group we cannot resolve is skipped, never imported as public.
+  // Fail closed: a concept restricted to a group we cannot resolve is skipped, never imported as public. That
+  // includes a value that is not a list of group slugs at all ({g: x}, 42, true, " "): it was meant to restrict.
   const toAudience = (v: unknown, where: string): Audience | null => {
+    if (v === undefined || v === null) return [];
+    const wellFormed =
+      (Array.isArray(v) && v.every((x) => typeof x === "string" && x.trim() !== "")) || (typeof v === "string" && v.trim() !== "");
+    if (!wellFormed) {
+      warnings.push(`${where}: skipped, its audience is not a list of group slugs (${JSON.stringify(v)})`);
+      return null;
+    }
     const ids: string[] = [];
     const unknown: string[] = [];
     for (const slug of asStringArray(v)) {
@@ -395,11 +403,18 @@ export function exportBundle(concepts: ExportConcept[], opts: ExportOptions): Bu
  * letters, digits, _ . / -, starting with a letter, digit or _; no "..", no ".md" suffix, and no empty or "."
  * segment ("a//b", "a/./b", trailing "/"). Reserved names (index, log) are checked separately.
  */
+/**
+ * Mirrors private.valid_concept_path. A path never ends in ".md" or in a "skill" or "index" segment, in any case:
+ * those are the suffixes path normalization strips (SKILL.md, index.md), so "guides/skill" and "guides" would be
+ * one concept to every reader of a written path.
+ */
 export function isValidConceptPath(path: string): boolean {
   return (
+    path.length <= 512 &&
     /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/.test(path) &&
     !path.includes("..") &&
-    !path.endsWith(".md") &&
+    !/\.md$/i.test(path) &&
+    !/(^|\/)(skill|index)$/i.test(path) &&
     !path.split("/").some((s) => s === "" || s === ".")
   );
 }

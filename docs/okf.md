@@ -27,7 +27,9 @@ knowledge/
 Every `.md` file whose frontmatter has a `type` is a concept. Its **path** is the file path without `.md`
 (`metrics/arr`). Files without frontmatter or without `type` (a `README.md`, an `AGENTS.md`) are not concepts and
 are skipped; so are `index.md`, `log.md` and anything under a dot-folder. Paths use letters, digits, `_ . / -`;
-`index` and `log` are reserved names.
+`index` and `log` are reserved names. A path never ends in `.md` or in a `skill` or `index` segment, in any case:
+those are the suffixes that turn a written path (`skills/x/SKILL.md`, `a/index.md`) into a concept, so
+`guides/skill` and `guides` would otherwise be the same concept to every reader of a path.
 
 ```markdown
 ---

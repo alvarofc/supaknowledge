@@ -8,6 +8,33 @@ contain breaking changes.
 
 ## [Unreleased]
 
+### Security
+
+Fixes for counterexamples found by an audit of the code's implicit invariants (each reproduced against 0.1.0; each
+now has a regression test):
+
+- **Deleted group ids can no longer be reused.** Traces, closed flags and decided proposals may keep a deleted
+  group's id; anyone could create a group with that id in their own workspace and read them. Group ids are now
+  immutable and every deleted id is retired (also ids already orphaned in audiences).
+- **Skill file paths cannot leave their Storage folder.** `.%2e` is a dot-dot segment once the path is part of a URL,
+  and the bundle function uploads with the service role, so a reviewer of any space could overwrite another space's
+  skill files. `%`, `?` and `#` are refused in the bundle function and the database, and `storage_path` must be the
+  row's own `<space>/<concept>/<path>`.
+- **Concept paths can no longer collide through normalization.** `guides/skill`, `guides/SKILL` and `guides.md` all
+  normalized to `guides`: a flag could be stored under another concept's (wider) audience, the curator could apply an
+  edit to the wrong concept, and Studio's Ask could record restricted text in a trace readable by every reviewer.
+  New paths may not end in `.md`, `skill` or `index` (any case); the database's flag lookup and the curator match a
+  concept's exact path first; Ask does not record a turn whose concepts it cannot match.
+- **No restricted chunk outlives an approved widening.** Search read the previous revision's chunks under the new
+  audience until the embed worker rewrote them; they are now dropped when the revision (or a document's content)
+  changes.
+- **A document is never widened to a disjoint source audience.** It is retracted, as docs/connectors.md describes.
+- **Import fails closed on an audience it cannot read** (`{g: x}`, `42`, `true`, blank): such a concept is skipped
+  with a warning instead of imported as public.
+- **`kf pull` never writes outside its folders**, even when a server sends `../` paths.
+- **A committed `.supaknowledge.json` cannot redirect `SUPAKNOWLEDGE_TOKEN`:** kf refuses to send the token to a
+  URL that only the project file names (set `SUPAKNOWLEDGE_URL`).
+
 ### Changed
 
 - **`kf deploy --login` works without setup.** With no `KF_SUPABASE_OAUTH_*` variables it signs in through the
