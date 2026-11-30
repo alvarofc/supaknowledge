@@ -73,6 +73,8 @@ describe("Supabase OAuth setup", () => {
     assert.deepEqual(oauthSetup({ KF_SUPABASE_OAUTH_CLIENT_ID: " " }), { kind: "broker", clientId: PROJECT_OAUTH_CLIENT_ID, brokerUrl: PROJECT_OAUTH_BROKER_URL });
     assert.throws(() => oauthSetup({ KF_SUPABASE_OAUTH_BROKER_URL: BROKER }), /KF_SUPABASE_OAUTH_CLIENT_ID/);
     assert.throws(() => oauthSetup({ KF_SUPABASE_OAUTH_CLIENT_SECRET: "s" }), /KF_SUPABASE_OAUTH_CLIENT_ID/);
+    assert.throws(() => oauthSetup({ KF_SUPABASE_OAUTH_PORT: "8800" }), /KF_SUPABASE_OAUTH_CLIENT_ID/);
+    assert.throws(() => oauthSetup({ KF_SUPABASE_OAUTH_CLIENT_ID: "id", KF_SUPABASE_OAUTH_PORT: "8800" }), /BROKER_URL or KF_SUPABASE_OAUTH_CLIENT_SECRET/);
     assert.throws(() => oauthSetup({ KF_SUPABASE_OAUTH_CLIENT_ID: "id" }), /BROKER_URL or KF_SUPABASE_OAUTH_CLIENT_SECRET/);
     assert.deepEqual(oauthSetup({ KF_SUPABASE_OAUTH_CLIENT_ID: "id", KF_SUPABASE_OAUTH_BROKER_URL: `${BROKER}/` }), { kind: "broker", clientId: "id", brokerUrl: BROKER });
     assert.deepEqual(oauthSetup({ KF_SUPABASE_OAUTH_CLIENT_ID: "id", KF_SUPABASE_OAUTH_CLIENT_SECRET: "s" }), { kind: "direct", clientId: "id", clientSecret: "s", port: 8791 });

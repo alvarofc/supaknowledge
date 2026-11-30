@@ -32,7 +32,8 @@ export const OAUTH_ENV_HINT =
   "unset all KF_SUPABASE_OAUTH_* variables to use the project's OAuth app, or set KF_SUPABASE_OAUTH_CLIENT_ID with either KF_SUPABASE_OAUTH_BROKER_URL (your oauth-broker function) or KF_SUPABASE_OAUTH_CLIENT_SECRET (your own OAuth app); see docs/deploy.md#deploy-with-kf-deploy---login. Or use a personal access token: SUPABASE_ACCESS_TOKEN";
 
 /**
- * Which OAuth setup the environment describes: none of the variables means the project's OAuth app through its
+ * Which OAuth setup the environment describes: none of the KF_SUPABASE_OAUTH_* variables (the port included) means
+ * the project's OAuth app through its
  * broker. A client id, broker URL or secret of your own must come with its partner, since the project's broker only
  * holds the secret of the project's app. Throws a usage error (exit 2) for an incomplete setup.
  */
@@ -40,13 +41,13 @@ export function oauthSetup(env: Env): OAuthSetup {
   const clientId = env.KF_SUPABASE_OAUTH_CLIENT_ID?.trim();
   const secret = env.KF_SUPABASE_OAUTH_CLIENT_SECRET?.trim();
   const broker = env.KF_SUPABASE_OAUTH_BROKER_URL?.trim();
-  if (!clientId && !secret && !broker) return { kind: "broker", clientId: PROJECT_OAUTH_CLIENT_ID, brokerUrl: PROJECT_OAUTH_BROKER_URL };
+  const port = env.KF_SUPABASE_OAUTH_PORT?.trim();
+  if (!clientId && !secret && !broker && !port) return { kind: "broker", clientId: PROJECT_OAUTH_CLIENT_ID, brokerUrl: PROJECT_OAUTH_BROKER_URL };
   if (!clientId) throw new CliError("--login needs KF_SUPABASE_OAUTH_CLIENT_ID with your broker URL or client secret", { exitCode: 2, hint: OAUTH_ENV_HINT });
   if (secret) {
-    const raw = env.KF_SUPABASE_OAUTH_PORT?.trim();
-    const port = raw ? Number(raw) : DEFAULT_CALLBACK_PORT;
-    if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new CliError("KF_SUPABASE_OAUTH_PORT must be a port between 1024 and 65535", { exitCode: 2 });
-    return { kind: "direct", clientId, clientSecret: secret, port };
+    const n = port ? Number(port) : DEFAULT_CALLBACK_PORT;
+    if (!Number.isInteger(n) || n < 1024 || n > 65535) throw new CliError("KF_SUPABASE_OAUTH_PORT must be a port between 1024 and 65535", { exitCode: 2 });
+    return { kind: "direct", clientId, clientSecret: secret, port: n };
   }
   if (broker) {
     let u: URL;

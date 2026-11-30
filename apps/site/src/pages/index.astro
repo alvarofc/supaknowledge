@@ -74,9 +74,16 @@ const stack = [
       </div>
 
       <div class="film">
-        <video src="/launch.mp4" poster="/launch-poster.jpg" controls muted playsinline preload="metadata" width="1920" height="1080">
+        <video src="/launch.mp4" poster="/launch-poster.jpg" controls muted playsinline preload="metadata" width="1920" height="1080" aria-describedby="film-description">
         </video>
       </div>
+      <p id="film-description" class="sr-only">
+        A 36-second video with music and no narration. An agent queries a revenue table, the column revenue_usd does
+        not exist, and the agent flags the concept. The flag appears live in the Studio inbox. The curator drafts a fix
+        that renames the column to revenue_usd_net and cites the flag. A person approves it, and the agent's next query
+        succeeds. It then shows the knowledge graph, concept sources, health and the monthly recap, says the project is
+        built entirely on Supabase, and ends with the install command and supaknowledge.com.
+      </p>
     </div>
 
     <section id="loop">
@@ -256,7 +263,12 @@ const stack = [
           await navigator.clipboard.writeText(source.textContent ?? "");
           button.textContent = "Copied";
         } catch {
-          button.textContent = "Select and copy";
+          const range = document.createRange();
+          range.selectNodeContents(source);
+          const selection = window.getSelection();
+          selection?.removeAllRanges();
+          selection?.addRange(range);
+          button.textContent = "Selected";
         }
         setTimeout(() => (button.textContent = "Copy"), 1600);
       });
