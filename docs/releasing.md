@@ -96,9 +96,9 @@ small Edge Function, `supabase/functions/oauth-broker`, holds it: it forwards th
 
 4. **Check it**: `curl -s -X POST https://<broker-ref>.supabase.co/functions/v1/oauth-broker/token` answers
    `400 {"error":"unsupported grant_type ..."}` when the broker is configured, and `503` when a secret is missing.
-5. **Publish** `KF_SUPABASE_OAUTH_CLIENT_ID=<client id>` and
-   `KF_SUPABASE_OAUTH_BROKER_URL=https://<broker-ref>.supabase.co/functions/v1/oauth-broker` in the README and in
-   [deploy](deploy.md#deploy-with-kf-deploy---login). The client id is not a secret. Then run
+5. **Publish** the client id and `https://<broker-ref>.supabase.co/functions/v1/oauth-broker` as
+   `PROJECT_OAUTH_CLIENT_ID` and `PROJECT_OAUTH_BROKER_URL` in `packages/cli/src/deploy/oauth.ts` (kf's defaults) and
+   in [deploy](deploy.md#deploy-with-kf-deploy---login). The client id is not a secret. Then run
    `kf deploy --login --dry-run --project-ref <a test project>` once from a terminal to confirm the sign-in.
 
 If the client secret leaks, rotate it in the dashboard and update `KF_SUPABASE_OAUTH_CLIENT_SECRET`. The broker

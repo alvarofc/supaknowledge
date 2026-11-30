@@ -33,7 +33,7 @@ Precedence: command-line flags, then environment variables, then `.supaknowledge
 | `SUPAKNOWLEDGE_SPACE` | Default space, `<workspace>/<space>` |
 | `SUPAKNOWLEDGE_PROFILE` | Profile name (default: the profile of the last `kf login`) |
 | `SUPAKNOWLEDGE_TRANSPORT` | `auto` (default), `mcp` or `rest`: how `search` / `flag` reach the server (see below) |
-| `KF_SUPABASE_OAUTH_CLIENT_ID`, `KF_SUPABASE_OAUTH_BROKER_URL`, `KF_SUPABASE_OAUTH_CLIENT_SECRET`, `KF_SUPABASE_OAUTH_PORT` | The Supabase OAuth app `kf deploy --login` signs in with: a client id plus a token broker URL, or your own app's client secret (and callback port, default 8791). See [Deploy](deploy.md#deploy-with-kf-deploy---login) |
+| `KF_SUPABASE_OAUTH_CLIENT_ID`, `KF_SUPABASE_OAUTH_BROKER_URL`, `KF_SUPABASE_OAUTH_CLIENT_SECRET`, `KF_SUPABASE_OAUTH_PORT` | Your own Supabase OAuth app for `kf deploy --login`: a client id plus a token broker URL, or a client id plus its secret (and callback port, default 8791). Unset, kf uses the project's OAuth app. See [Deploy](deploy.md#deploy-with-kf-deploy---login) |
 | `NO_COLOR`, `FORCE_COLOR` | Color control. Colors are also off with `--json`, `--no-color` and when stdout is not a terminal. |
 
 Global options: `--json`, `-s, --space <workspace/space|uuid>`, `-p, --profile <name>`, `--no-color`.

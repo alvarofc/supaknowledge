@@ -125,8 +125,9 @@ Steps:
 Run it from a clone of the supaknowledge repository (after npm install). Studio hosting stays manual
 (docs/deploy.md#5-studio).
 
---login uses Supabase's OAuth for integrations: set KF_SUPABASE_OAUTH_CLIENT_ID and either
-KF_SUPABASE_OAUTH_BROKER_URL or KF_SUPABASE_OAUTH_CLIENT_SECRET (docs/deploy.md#deploy-with-kf-deploy---login).
+--login signs in with Supabase's OAuth for integrations, through the Supaknowledge project's OAuth app. To use your
+own app, set KF_SUPABASE_OAUTH_CLIENT_ID and either KF_SUPABASE_OAUTH_BROKER_URL or KF_SUPABASE_OAUTH_CLIENT_SECRET
+(docs/deploy.md#deploy-with-kf-deploy---login).
 Forget the saved sign-in with: kf logout --supabase
 
 Examples:
