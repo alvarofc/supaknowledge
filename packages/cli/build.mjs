@@ -55,8 +55,8 @@ console.log("built @supaknowledge/cli -> dist/kf.js");
 chmodSync("dist/kf.js", 0o755);
 
 // The deploy payload: what `kf deploy` deploys when it runs outside a clone (supabase/config.jsonc, seed.sql, migrations,
-// functions), so the published CLI and the backend it deploys are one version. Never .env files, node_modules or the
-// OAuth broker (kf deploy does not deploy it).
+// functions), so the published CLI and the backend it deploys are one version. Never .env files, node_modules, the
+// functions' Deno test directories, or the OAuth broker (kf deploy does not deploy it).
 const repo = join("..", "..");
 execFileSync(process.execPath, [join(repo, "scripts", "check-shared.mjs")], { stdio: "inherit" }); // _shared/core must match packages/core
 const payload = join("dist", "payload");
@@ -66,7 +66,9 @@ for (const f of ["config.jsonc", "seed.sql", "migrations", "functions"]) {
     recursive: true,
     filter: (src) => {
       const b = basename(src);
-      return b !== "node_modules" && !b.startsWith(".env") && relative(fnRoot, src) !== "oauth-broker";
+      const rel = relative(fnRoot, src).split(/[\\/]/);
+      const isTestDir = !rel[0]?.startsWith("..") && rel.length === 2 && rel[1] === "test";
+      return b !== "node_modules" && !b.startsWith(".env") && rel.join("/") !== "oauth-broker" && !isTestDir;
     },
   });
 }

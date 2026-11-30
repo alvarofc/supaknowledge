@@ -458,7 +458,8 @@ describe("kf deploy", () => {
     assert.equal(b.runs.length, 2);
     assert.equal(b.runs[0]!.cwd, payload);
     for (const run of b.runs) {
-      assert.ok(run.args.includes("supabase@^3.5.0"), run.args.join(" "));
+      const at = run.args.indexOf("supabase@^3.5.0");
+      assert.ok(at >= 0 && run.args[at - 1] === "--yes", run.args.join(" "));
       assert.ok(run.cmd === "npx" || (run.cmd === process.execPath && /npx-cli\.js$/.test(run.args[0]!)), run.cmd);
     }
     assert.equal(h.calls.filter((c) => c.url.startsWith("https://codeload.github.com/")).length, 0);

@@ -25,8 +25,8 @@ kf deploy --project-ref <project-ref> --env-file ./hosted.env --studio-url https
 
 **What it deploys.** In a clone of this repository (after `npm install && npm run build:cli`), kf deploys that clone
 with its own Supabase CLI, after checking that `supabase/functions/_shared/core` matches `packages/core`. Anywhere
-else it deploys the `supabase/` tree (config, migrations, functions) that ships inside `@supaknowledge/cli`, so the
-CLI and the backend it deploys are always the same version, and runs the Supabase CLI through
+else it deploys the `supabase/` tree (config, migrations, functions) that ships inside `@supaknowledge/cli`, so by
+default the CLI and the backend it deploys are the same version, and runs the Supabase CLI through
 `npx supabase@<the version the repository pins>`: Node is the only requirement. `--source v<version>` deploys another
 release instead, downloaded from GitHub and cached in `~/.cache/supaknowledge/source/<tag>` (or `$XDG_CACHE_HOME`).
 `--dir <path>` points at a clone elsewhere.
