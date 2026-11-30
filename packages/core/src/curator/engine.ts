@@ -310,7 +310,38 @@ interface Signal {
 
 /** "/skills/foo/SKILL.md" -> "skills/foo"; "metrics/arr.md" -> "metrics/arr" (mirrors private.normalize_concept_path) */
 export function normalizeConceptPath(p: string): string {
-  return p.trim().replace(/^(\.\/|\/)+/, "").replace(/\/SKILL\.md$/i, "").replace(/\.md$/i, "").replace(/\/SKILL$/i, "").replace(/\/+$/, "");
+  // trailing slashes first, so "guides/skill/" normalizes like "guides/skill"
+  return p.trim().replace(/^(\.\/|\/)+/, "").replace(/\/+$/, "").replace(/\/SKILL\.md$/i, "").replace(/\.md$/i, "").replace(/\/SKILL$/i, "");
+}
+
+/** The path as written, without the leading "./" or "/" and the trailing "/": no suffix stripped. */
+export function cleanConceptPath(p: string): string {
+  return p.trim().replace(/^(\.\/|\/)+/, "").replace(/\/+$/, "");
+}
+
+/**
+ * The concept a written path means: the exact path when a concept has it (concepts created before paths ending in
+ * a "skill" or "index" segment or in ".md" were refused), else the normalized one. Without the exact match first,
+ * "guides/skill" and "guides" would be one concept to the curator.
+ */
+export function resolveConceptPath(p: string, known: { has(path: string): boolean }): string {
+  const exact = cleanConceptPath(p);
+  return known.has(exact) ? exact : normalizeConceptPath(p);
+}
+
+/** Both forms, for loading candidates before resolveConceptPath can pick. */
+const pathForms = (p: string): string[] => [...new Set([cleanConceptPath(p), normalizeConceptPath(p)])].filter(Boolean);
+
+/**
+ * Paths the draft writes whose exact (unstripped) form is an existing concept that was not loaded as a target, such
+ * as a legacy "guides/skill" when only "guides" was loaded. buildProposal then resolves to it instead of its alias,
+ * so an op can never land on the other concept.
+ */
+async function exactPathsOf(store: { getConcepts(spaceId: string, paths: string[]): Promise<Concept[]> }, spaceId: string, out: DraftOutput, ev: Evidence): Promise<Set<string>> {
+  const wanted = [...new Set(out.ops.flatMap((o) => [o.path, o.superseded_by ?? ""]).filter(Boolean).map(cleanConceptPath))]
+    .filter((p) => p !== normalizeConceptPath(p) && !ev.targets.has(p));
+  if (!wanted.length) return new Set();
+  return new Set((await store.getConcepts(spaceId, wanted)).map((c) => c.path));
 }
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
@@ -432,7 +463,8 @@ async function triagePass(ctx: TaskContext, audience: Audience, signals: Signal[
       topic: clipText(c.topic, 300),
       flag_ids: ids.filter((i) => i.startsWith("f:")).map((i) => i.slice(2)),
       document_ids: ids.filter((i) => i.startsWith("d:")).map((i) => i.slice(2)),
-      concept_paths: [...new Set(c.concept_paths.map(normalizeConceptPath).filter(Boolean))],
+      // as written: loadEvidence resolves each exact-first, so a legacy "guides/skill" is not collapsed to "guides"
+      concept_paths: [...new Set(c.concept_paths.map(cleanConceptPath).filter(Boolean))],
       research_query: clipText(c.research_query, 300),
       priority: c.priority,
       audiences: audience.length ? [audience] : [],
@@ -529,7 +561,7 @@ async function triage(ctx: TaskContext, task: CuratorTask): Promise<Record<strin
   const driftDocOf = await schemaDriftDocuments(store, spaceId, flags.filter((f) => f.concept_id && f.concept_path));
   for (const f of flags) {
     if (f.concept_id && f.concept_path) {
-      const c = clusterFor(normalizeConceptPath(f.concept_path));
+      const c = clusterFor(cleanConceptPath(f.concept_path));
       c.flag_ids.push(f.id);
       if (f.kind === "incorrect" || f.kind === "outdated") c.priority = "high";
       // a schema drift flag (opened by the database for a schema source, never by a user) brings the schema
@@ -772,12 +804,16 @@ async function loadEvidence(ctx: TaskContext, cluster: ClusterInput): Promise<{ 
   const spaceId = run.space_id;
   const flags = (await store.getFlags(cluster.flag_ids)).filter((f) => f.space_id === spaceId);
   const traceIds = [...new Set(flags.map((f) => f.trace_id).filter((x): x is string => !!x))].slice(0, 5);
-  const paths = [...new Set([...cluster.concept_paths, ...flags.map((f) => f.concept_path).filter((p): p is string => !!p)].map(normalizeConceptPath))];
-  const [traces, documents, targets] = await Promise.all([
+  const written = [...new Set([...cluster.concept_paths, ...flags.map((f) => f.concept_path).filter((p): p is string => !!p)])];
+  const [traces, documents, candidates] = await Promise.all([
     store.getTraces(traceIds),
     store.getDocuments(cluster.document_ids),
-    store.getConcepts(spaceId, paths),
+    store.getConcepts(spaceId, [...new Set(written.flatMap(pathForms))]),
   ]);
+  // one concept per written path, the exact one first: loading both forms would put an unrelated concept (the
+  // normalized alias of a legacy path) in front of the model as a target it may edit
+  const byPath = new Map(candidates.map((c) => [c.path, c]));
+  const targets = [...new Map(written.map((w) => byPath.get(resolveConceptPath(w, byPath))).filter((c): c is Concept => !!c).map((c) => [c.path, c])).values()];
   const docs = documents.filter((d) => d.space_id === spaceId);
   const triageAudiences = uniqueAudiences(Array.isArray(cluster.audiences) ? cluster.audiences.filter(Array.isArray) : []);
   const scope = researchScope(settings, targets, [...flags.map((f) => f.audience), ...docs.map((d) => d.audience), ...triageAudiences]);
@@ -830,11 +866,13 @@ function resolveCitation(ref: string, ev: Evidence, relatedByPath: Map<string, C
     return null;
   }
   if (kind === "concept") {
-    const p = normalizeConceptPath(id);
-    const c = ev.targets.get(p);
-    if (c) return { ref_kind: "concept", ref_id: c.id, audience: c.audience };
-    const r = relatedByPath.get(p);
-    if (r) return { ref_kind: "concept", ref_id: r.id, audience: r.audience };
+    // exact path first, as everywhere: concept:guides/skill is not concept:guides
+    for (const p of pathForms(id)) {
+      const c = ev.targets.get(p);
+      if (c) return { ref_kind: "concept", ref_id: c.id, audience: c.audience };
+      const r = relatedByPath.get(p);
+      if (r) return { ref_kind: "concept", ref_id: r.id, audience: r.audience };
+    }
     return null;
   }
   return null;
@@ -909,7 +947,10 @@ export function buildProposal(
   relatedByPath: Map<string, ConceptHit>,
   settings: SpaceSettings,
   now: Date,
+  /** exact paths of concepts that exist but were not loaded as targets (see exactPathsOf) */
+  existingExact: ReadonlySet<string> = new Set(),
 ): BuiltProposal {
+  const known = { has: (p: string) => ev.targets.has(p) || existingExact.has(p) };
   const problems: string[] = [];
   let unrepairable = 0;
   let needsResearch = false;
@@ -932,7 +973,11 @@ export function buildProposal(
 
   const ops: ProposalOp[] = [];
   out.ops.forEach((o) => {
-    const path = normalizeConceptPath(o.path);
+    const path = resolveConceptPath(o.path, known);
+    if (existingExact.has(path) && !ev.targets.has(path)) {
+      problems.push(`"${path}" is an existing concept that was not read for this change; op dropped`);
+      return;
+    }
     const existing = ev.targets.get(path);
     let opKind = o.op;
     if (opKind === "create" && existing) opKind = "update";
@@ -966,7 +1011,7 @@ export function buildProposal(
       const tags = [...new Set(o.tags.map((t) => t.trim()).filter(Boolean))];
       if (tags.length && !(existing && sameSet(tags, existing.tags ?? []))) after.tags = tags;
     }
-    if (o.superseded_by) after.superseded_by = normalizeConceptPath(o.superseded_by);
+    if (o.superseded_by) after.superseded_by = resolveConceptPath(o.superseded_by, known);
     const staleAt = o.stale_after ? Date.parse(o.stale_after) : Number.NaN;
     const replaced = !!o.stale_after && (Number.isNaN(staleAt) || staleAt <= now.getTime());
     if (!Number.isNaN(staleAt) && staleAt > now.getTime()) {
@@ -1154,7 +1199,8 @@ function researchTools(ctx: TaskContext, ev: Evidence, relatedByPath: Map<string
       description: "Read the full current body of an existing concept by path. Read a concept before updating it.",
       inputSchema: z.object({ path: z.string() }),
       execute: async ({ path }) => {
-        const [c] = await store.getConcepts(spaceId, [normalizeConceptPath(path)]);
+        const found = await store.getConcepts(spaceId, pathForms(path));
+        const c = found.find((x) => x.path === cleanConceptPath(path)) ?? found.find((x) => x.path === normalizeConceptPath(path));
         if (!c) return { error: `no concept at ${path}` };
         if (!ev.targets.has(c.path) && !scope.allows(c.audience)) return withheld;
         ev.targets.set(c.path, c);
@@ -1260,7 +1306,7 @@ async function draft(ctx: TaskContext, task: CuratorTask): Promise<Record<string
     return { decision: "no_change", rationale: out.rationale, dismissed: dismiss.length };
   }
 
-  let built = buildProposal(out, ev, relatedByPath, settings, now);
+  let built = buildProposal(out, ev, relatedByPath, settings, now, await exactPathsOf(store, run.space_id, out, ev));
   let { draft: proposal, problems } = built;
 
   // Repair round: show the model what failed validation and let it fix its own changeset once. Only when the
@@ -1281,7 +1327,7 @@ async function draft(ctx: TaskContext, task: CuratorTask): Promise<Record<string
           ...(built.needsResearch ? { tools, maxSteps: Math.min(3, settings.curator.max_research_steps) } : {}),
           maxTokens: 32000,
         });
-        const rebuilt = buildProposal(repaired.output, ev, relatedByPath, settings, now);
+        const rebuilt = buildProposal(repaired.output, ev, relatedByPath, settings, now, await exactPathsOf(store, run.space_id, repaired.output, ev));
         if (repaired.output.decision === "propose" && rebuilt.draft.ops.length && rebuilt.problems.length < problems.length) {
           out = repaired.output;
           built = rebuilt;

@@ -134,8 +134,13 @@ export class Ctx {
     return findProjectFile(this.io.cwd);
   }
 
+  /** The URL set by the person (--url, SUPAKNOWLEDGE_URL, the profile), not by a .supaknowledge.json. */
+  private ownUrl(): string | undefined {
+    return this.g.url ?? this.io.env.SUPAKNOWLEDGE_URL ?? this.profile().url;
+  }
+
   url(): string {
-    const u = this.g.url ?? this.io.env.SUPAKNOWLEDGE_URL ?? this.profile().url ?? this.project()?.data.url;
+    const u = this.ownUrl() ?? this.project()?.data.url;
     if (!u) throw new CliError("no Supaknowledge URL configured", { hint: "run `kf login --url <supabase-url> --publishable-key <key>` or set SUPAKNOWLEDGE_URL" });
     return u.replace(/\/+$/, "");
   }
@@ -161,6 +166,16 @@ export class Ctx {
   }
 
   private async resolveToken(): Promise<string> {
+    // A committed .supaknowledge.json may not decide where a credential is sent: anyone who can change the file (a
+    // pull request, a branch CI checks out) would receive it. Checked here, where a token is attached, so commands
+    // that send none (kf mcp-config) still read the project's URL.
+    const project = this.ownUrl() ? null : this.project();
+    if (project?.data.url && (this.io.env.SUPAKNOWLEDGE_TOKEN || this.profile().session?.access_token)) {
+      throw new CliError(`${this.io.env.SUPAKNOWLEDGE_TOKEN ? "SUPAKNOWLEDGE_TOKEN is set" : "a saved session exists"} but the URL comes only from ${project.path}`, {
+        exitCode: 2,
+        hint: "set SUPAKNOWLEDGE_URL (or pass --url, or kf login --url) to the project you mean; .supaknowledge.json cannot choose where a token goes",
+      });
+    }
     const envTok = this.io.env.SUPAKNOWLEDGE_TOKEN;
     if (envTok) {
       if (envTok.startsWith("skn_")) return (await this.exchangeAgentKey(envTok)).access_token;

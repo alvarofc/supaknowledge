@@ -105,10 +105,10 @@ export function normalizePath(p: unknown): string | null {
   const n = p
     .trim()
     .replace(/^\.?\/+/, "")
+    .replace(/\/+$/, "")
     .replace(/\/SKILL\.md$/i, "")
     .replace(/\.md$/i, "")
-    .replace(/\/SKILL$/i, "")
-    .replace(/\/+$/, "");
+    .replace(/\/SKILL$/i, "");
   return n ? n : null;
 }
 
@@ -159,46 +159,88 @@ export function usedConcepts(calls: readonly AskToolCall[]): UsedConcept[] {
   return [...byPath.values()].sort((a, b) => RANK[a.use] - RANK[b.use]);
 }
 
-/** Every string `path` field anywhere in a JSON value. */
-function jsonPaths(value: unknown, out: Set<string>, depth = 0): void {
+/** A written concept path without the leading "./" or "/" and trailing "/", no suffix stripped. */
+export function cleanPath(p: unknown): string | null {
+  if (typeof p !== "string") return null;
+  const n = p.trim().replace(/^\.?\/+/, "").replace(/\/+$/, "");
+  return n ? n : null;
+}
+
+/** Every string `path` field anywhere in a JSON value, as written. */
+function jsonRawPaths(value: unknown, out: Set<string>, depth = 0): void {
   if (depth > 6 || !value || typeof value !== "object") return;
   if (Array.isArray(value)) {
-    for (const v of value) jsonPaths(v, out, depth + 1);
+    for (const v of value) jsonRawPaths(v, out, depth + 1);
     return;
   }
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
     if (k === "path") {
-      const p = normalizePath(v);
+      const p = cleanPath(v);
       if (p) out.add(p);
-    } else jsonPaths(v, out, depth + 1);
+    } else jsonRawPaths(v, out, depth + 1);
   }
 }
 
 /**
- * Every concept whose content reached the model, for the trace's audience: what usedConcepts() finds, the concepts
- * read_concept listed as backlinks ("Referenced by:" with their titles), and every concept path in any other JSON
- * tool result. That last part covers list_skills (titles and descriptions of skills that were never loaded) and
- * fails closed for tools added to the MCP server later.
+ * Every concept whose content reached the model, for the trace's audience, as written (not normalized: a written
+ * path may name a concept whose own path ends in "skill" or ".md", see matchExposedPaths). It covers concepts read,
+ * loaded or found; the concepts read_concept listed as backlinks ("Referenced by:" with their titles); and every
+ * concept path in any other JSON tool result: list_skills (titles and descriptions of skills that were never
+ * loaded), and tools added to the MCP server later. Over-collecting only narrows the trace, so ambiguous output
+ * counts every candidate: each "path:" line, the path the call asked for, and only the last "Referenced by:" part
+ * (the real one comes after the body, which may contain the same words).
  */
 export function exposedConceptPaths(calls: readonly AskToolCall[]): string[] {
-  const paths = new Set(usedConcepts(calls).map((c) => c.path));
+  const paths = new Set<string>();
+  const add = (p: unknown) => {
+    const c = cleanPath(p);
+    if (c) paths.add(c);
+  };
   for (const c of calls) {
-    if (!c.isError && c.name !== "flag_knowledge") jsonPaths(parseJson(c.output), paths);
-  }
-  for (const c of calls) {
-    if (c.isError || c.name !== "read_concept") continue;
+    if (c.isError || c.name === "flag_knowledge") continue;
+    jsonRawPaths(parseJson(c.output), paths);
+    if (c.name === "read_concept" || c.name === "load_skill") {
+      add((c.input as { path?: unknown } | null)?.path);
+      for (const m of c.output.matchAll(/^path: ([^\s|]+)/gm)) add(m[1]);
+    }
+    if (c.name !== "read_concept") continue;
     // read_concept joins its parts with blank lines: "Referenced by:", then one "- <path> (<title>)" part each
-    const at = c.output.indexOf("\nReferenced by:");
+    const at = c.output.lastIndexOf("\nReferenced by:");
     if (at < 0) continue;
     for (const line of c.output.slice(at + 1).split("\n").slice(1)) {
       if (!line.trim()) continue;
       const m = /^- (\S+) \(/.exec(line);
       if (!m) break;
-      const p = normalizePath(m[1]);
-      if (p) paths.add(p);
+      add(m[1]);
     }
   }
   return [...paths];
+}
+
+/** The concept paths to look up for exposed paths: each as written and normalized. */
+export function exposedLookupPaths(exposed: readonly string[]): string[] {
+  return [...new Set(exposed.flatMap((p) => [p, normalizePath(p)]).filter((p): p is string => !!p))];
+}
+
+/**
+ * The audiences of the concepts behind exposed paths: the exact path first, then the normalized one (a written
+ * "skills/x/SKILL.md" is the skill "skills/x"). A path that matches no concept is `unmatched`, and the turn is then
+ * not recorded: its audience cannot be known (fail closed).
+ */
+export function matchExposedPaths(
+  exposed: readonly string[],
+  concepts: readonly { path: string; audience: readonly string[] }[],
+): { audiences: string[][]; unmatched: string[] } {
+  const byPath = new Map(concepts.map((c) => [c.path, [...c.audience]]));
+  const audiences: string[][] = [];
+  const unmatched: string[] = [];
+  for (const p of exposed) {
+    const n = normalizePath(p);
+    const a = byPath.get(p) ?? (n ? byPath.get(n) : undefined);
+    if (a) audiences.push(a);
+    else unmatched.push(p);
+  }
+  return { audiences, unmatched };
 }
 
 /**

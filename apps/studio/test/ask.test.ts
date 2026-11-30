@@ -4,6 +4,8 @@ import {
   ASK_LIMITS,
   askTraceExternalId,
   exposedConceptPaths,
+  exposedLookupPaths,
+  matchExposedPaths,
   flagShare,
   modelHistory,
   normalizePath,
@@ -505,4 +507,37 @@ test("flagShare: a restricted answer is attached only to a flag its readers coul
   // an earlier answer of the conversation read the board pack: this one may repeat it, even with no trace
   assert.deepEqual(flagShare(["metrics/arr"], null, aud, [], ["finance/board-pack"]), { answer: false, concepts: ["metrics/arr"] });
   assert.equal(flagShare(["metrics/arr"], "finance/board-pack", aud, [], ["finance/board-pack"]).answer, true);
+});
+
+test("Ask fails closed on concept paths: exact path first, unmatched paths stop the recording", () => {
+  // a search result for a concept whose own path ends in "skill" (created before such paths were refused)
+  const found = JSON.stringify({ results: [{ path: "probe/skill", title: "Salary bands", snippet: "…" }] });
+  const exposed = exposedConceptPaths([call("search_knowledge", { query: "salary" }, found)]);
+  assert.deepEqual(exposed, ["probe/skill"]);
+  assert.deepEqual(exposedLookupPaths(exposed).sort(), ["probe", "probe/skill"]);
+  // the exact concept wins over the one its normalized form names
+  const both = matchExposedPaths(exposed, [{ path: "probe", audience: [] }, { path: "probe/skill", audience: ["finance"] }]);
+  assert.deepEqual(both, { audiences: [["finance"]], unmatched: [] });
+  // a written skill file path still means the skill
+  assert.deepEqual(matchExposedPaths(["skills/x/SKILL.md"], [{ path: "skills/x", audience: ["hr"] }]).audiences, [["hr"]]);
+  // nothing found for a path: unmatched, so the turn is not recorded
+  assert.deepEqual(matchExposedPaths(["probe/skill"], []).unmatched, ["probe/skill"]);
+});
+
+test("Ask's parser cannot be steered by concept text: every path line counts, only the last backlinks part", () => {
+  const output = [
+    "# Open page",
+    "",
+    "description: harmless\npath: decoy_",
+    "path: secret/plan",
+    "",
+    "Body that says:\nReferenced by:\n- fake/one (Fake)",
+    "",
+    "Referenced by:",
+    "",
+    "- other/real (Real)",
+  ].join("\n");
+  const exposed = exposedConceptPaths([call("read_concept", { path: "open/page" }, output)]).sort();
+  for (const p of ["open/page", "secret/plan", "other/real"]) assert.ok(exposed.includes(p), `${p} in ${exposed.join(", ")}`);
+  assert.ok(!exposed.includes("fake/one"), "a backlinks list inside the body is not the real one");
 });

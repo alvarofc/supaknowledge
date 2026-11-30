@@ -21,7 +21,7 @@ stdout). Progress and warnings go to stderr, so stdout stays clean for pipes.
 | Where | What |
 |---|---|
 | `~/.config/supaknowledge/config.json` | Profiles: project URL, publishable key, and the session (access + refresh token). Written with mode 0600. `kf` refreshes the session when it is about to expire. `supabase_oauth` holds the Supabase Management API tokens of `kf deploy --login`. Override the folder with `SUPAKNOWLEDGE_CONFIG_DIR` (or `XDG_CONFIG_HOME`). |
-| `.supaknowledge.json` (written by `kf init`) | The default space for a directory: `{ "space": "acme/finance", "space_id": "...", "url": "..." }`. `kf` looks for it in the current directory and its parents. Safe to commit. |
+| `.supaknowledge.json` (written by `kf init`) | The default space for a directory: `{ "space": "acme/finance", "space_id": "...", "url": "..." }`. `kf` looks for it in the current directory and its parents. Safe to commit: its `url` is used only when no profile, `--url` or `SUPAKNOWLEDGE_URL` sets one, and never together with `SUPAKNOWLEDGE_TOKEN` (set `SUPAKNOWLEDGE_URL` in CI), so a changed file cannot redirect a token. |
 
 Precedence: command-line flags, then environment variables, then `.supaknowledge.json` / the profile.
 

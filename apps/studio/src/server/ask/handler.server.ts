@@ -1,7 +1,7 @@
 // POST /api/ask: answer one question as the signed-in person and stream the answer back as NDJSON (AskEvent).
 // Every read goes through the person's session: the MCP and traces functions get their access token, and the
 // space, its settings and concept audiences are read with the RLS-bound server client.
-import { STOPPED, askTraceExternalId, exposedConceptPaths, isUuid, modelHistory, planTurnRecord, usedConcepts, validateConversation } from "@/lib/ask";
+import { STOPPED, askTraceExternalId, exposedConceptPaths, exposedLookupPaths, matchExposedPaths, isUuid, modelHistory, planTurnRecord, usedConcepts, validateConversation } from "@/lib/ask";
 import type { AskEvent, AskMessage, AskTraceState } from "@/lib/ask";
 import { FUNCTIONS_URL, SUPABASE_PUBLISHABLE_KEY } from "@/lib/env";
 import { errorMessage } from "@/lib/format";
@@ -156,17 +156,22 @@ async function recordTurn(
 ): Promise<AskTraceState> {
   try {
     const paths = exposedConceptPaths(run.calls);
+    const lookup = exposedLookupPaths(paths);
     const [{ data: concepts, error: cErr }, { data: current, error: tErr }, { count, error: eErr }] = await Promise.all([
-      paths.length
-        ? supabase.from("concepts").select("path, audience").eq("space_id", spaceId).in("path", paths)
+      lookup.length
+        ? supabase.from("concepts").select("path, audience").eq("space_id", spaceId).in("path", lookup)
         : Promise.resolve({ data: [] as { path: string; audience: string[] }[], error: null }),
       supabase.from("traces").select("audience, name").eq("id", traceId).maybeSingle(),
       supabase.from("trace_events").select("id", { count: "exact", head: true }).eq("trace_id", traceId).eq("role", "user"),
     ]);
     if (cErr || tErr || eErr) throw cErr ?? tErr ?? eErr;
     if (!current || count === null) throw new Error("The conversation's trace could not be read.");
+    const matched = matchExposedPaths(paths, concepts ?? []);
+    // a concept the answer showed but that cannot be matched (renamed or deleted since, or a path the parser got
+    // wrong) has an unknown audience: do not record the turn rather than guess
+    if (matched.unmatched.length) return { status: "skipped", message: "This answer was not saved to the conversation trace: a concept it used could not be matched to its audience." };
     const plan = planTurnRecord({
-      conceptAudiences: (concepts ?? []).map((c) => c.audience),
+      conceptAudiences: matched.audiences,
       traceAudience: current.audience,
       recordedQuestions: count,
       earlierQuestions: messages.slice(0, -1).filter((m) => m.role === "user").length,
