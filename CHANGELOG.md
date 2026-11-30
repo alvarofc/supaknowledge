@@ -8,6 +8,16 @@ contain breaking changes.
 
 ## [Unreleased]
 
+### Changed
+
+- **`kf deploy --login` works without setup.** With no `KF_SUPABASE_OAUTH_*` variables it signs in through the
+  project's OAuth app and token broker. A client id of your own still needs its broker URL or client secret.
+
+### Added
+
+- **supaknowledge.com**: the landing page (`apps/site`, Astro on Cloudflare Workers). The public demo moved to
+  [demo.supaknowledge.com](https://demo.supaknowledge.com); the workers.dev address keeps working.
+
 ## [0.1.0] - 2026-11-29
 
 First public release. Highlights:

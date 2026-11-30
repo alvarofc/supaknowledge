@@ -21,7 +21,7 @@ with citations, people review them in Studio, and every agent sees the result. H
 access control are built in, and the whole thing runs on Supabase: `supabase start` on a laptop or your own
 Supabase project.
 
-**[Try the public demo](https://supaknowledge-demo.alvaro-112.workers.dev)**: choose **Try the demo** to browse, search and flag the fictional Acme knowledge
+Website: [supaknowledge.com](https://supaknowledge.com). **[Try the public demo](https://demo.supaknowledge.com)**: choose **Try the demo** to browse, search and flag the fictional Acme knowledge
 without an account, or connect your MCP client to it. Visitor flags are cleared every night.
 
 > **Status: alpha.** The loop works end to end and is tested, but APIs, the schema and file formats may still
@@ -179,8 +179,7 @@ More: [getting started](docs/getting-started.md).
 - [OKF and Agent Skills](docs/okf.md): file formats and round-trip rules
 - [Deploy](docs/deploy.md): Supabase cloud (`npx kf deploy --project-ref <ref>`, or `npx kf deploy --login` to sign in
   with Supabase and pick or create the project), Studio on Cloudflare Workers or Vercel, a public read-only demo,
-  self-hosting. For `--login`, set `KF_SUPABASE_OAUTH_CLIENT_ID=cf16f1c9-f74f-4af1-8ca0-1925f258d93b` and
-  `KF_SUPABASE_OAUTH_BROKER_URL=https://yppvcrleqkglocvfkafg.supabase.co/functions/v1/oauth-broker`
+  self-hosting
 - [CLI](docs/cli.md) · [SDKs](docs/sdk.md) · [Connectors](docs/connectors.md) · [Studio](docs/studio.md)
 - [Design](docs/DESIGN.md): the decisions behind all of this
 - [Releasing](docs/releasing.md) · [Supaknowledge on Supabase](docs/partners.md) (summary for Supabase's integrations listing)

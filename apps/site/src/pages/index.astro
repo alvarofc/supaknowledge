@@ -1,0 +1,265 @@
+---
+import { Image } from "astro:assets";
+import Base from "../layouts/Base.astro";
+import flag from "../assets/flag.png";
+import proposal from "../assets/proposal.png";
+import approved from "../assets/approved.png";
+import graph from "../assets/graph.png";
+import health from "../assets/health.png";
+import recap from "../assets/recap.png";
+
+const DEMO = "https://demo.supaknowledge.com";
+const GH = "https://github.com/alvarofc/supaknowledge";
+const DOCS = `${GH}/tree/main/docs`;
+
+const features = [
+  ["Remote MCP server", "Claude Code, Cursor and any MCP client sign in with OAuth 2.1 through Supabase Auth. Headless agents use API keys."],
+  ["Curator", "Turns flags, agent traces and sources into proposals with a citation for every change. Bring your own model."],
+  ["Live review inbox", "Flags and proposals appear as they happen, and you see who else is reviewing."],
+  ["Knowledge graph", "Concepts, links and citations, filtered by kind, open flags and staleness."],
+  ["Ask", "Question an agent that uses the same tools and permissions as yours, then correct it or flag the answer."],
+  ["Schema drift", "Source syncs compare database snapshots and flag knowledge that mentions a dropped or renamed column."],
+  ["Supabase MCP server", "Errors from execute_sql and apply_migration become traces the curator learns from."],
+  ["Evals", "Run the same agent on a fixed task set before and after a curator run and compare."],
+  ["Monthly recap", "What changed, who flagged it and how long fixes took, ready to paste into Slack."],
+  ["kf deploy --login", "Sign in with Supabase, pick or create a project, and deploy everything in one command."],
+];
+
+const stack = [
+  ["Knowledge, revisions, flags, proposals, audit log", "Postgres with row level security"],
+  ["Semantic and keyword search", "pgvector and full-text search in one SQL function"],
+  ["Embeddings, no API key", "gte-small in the Edge Runtime"],
+  ["Agent interface", "Remote MCP server on an Edge Function"],
+  ["Sign-in for people and MCP clients", "Auth, including the OAuth 2.1 server"],
+  ["Curator", "Queues, Cron and an Edge Function"],
+  ["Source connectors", "Edge Functions, Storage, and Vault for tokens"],
+  ["Live inbox and review presence", "Realtime"],
+  ["Deploy from the CLI", "Management API and OAuth for integrations"],
+];
+---
+
+<Base
+  title="Supaknowledge: knowledge your agents keep correct"
+  description="An open-source knowledge factory built on Supabase. Agents flag what's wrong, a curator drafts the fix with citations, a person approves it, and every agent gets the fix."
+>
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="/">
+        <img src="/icon.svg" width="24" height="24" alt="" />
+        Supaknowledge
+      </a>
+      <nav class="nav" aria-label="Main">
+        <a href={DOCS}>Docs</a>
+        <a href={`${GH}/blob/main/CHANGELOG.md`}>Changelog</a>
+        <a href={GH}>GitHub</a>
+        <a class="button primary" href={DEMO}>Try the demo</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap hero">
+      <h1>Your agents learn on the job. Your team decides what sticks.</h1>
+      <p class="lead">
+        Supaknowledge is an open-source knowledge factory built on Supabase. Agents read your team's knowledge over MCP
+        and flag what's wrong. A curator drafts the fix with citations, a person approves it, and every agent gets the
+        fix.
+      </p>
+      <div class="actions">
+        <a class="button primary" href={DEMO}>Try the demo</a>
+        <div class="install">
+          <code id="install-cmd">npm i -g @supaknowledge/cli</code>
+          <button type="button" data-copy="install-cmd">Copy</button>
+        </div>
+      </div>
+
+      <div class="film">
+        <video src="/launch.mp4" poster="/launch-poster.jpg" controls muted playsinline preload="metadata" width="1920" height="1080">
+        </video>
+      </div>
+    </div>
+
+    <section id="loop">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>The loop</h2>
+          <p>Knowledge stays correct because the agents that use it report what's wrong, and people decide what changes.</p>
+        </div>
+
+        <ol class="steps">
+          <li class="step">
+            <div class="step-text">
+              <div class="n">01</div>
+              <h3>Agents flag what's wrong</h3>
+              <p>Agents search and read knowledge through the MCP server. When a query fails or a fact is missing, they call <code>flag_knowledge</code> with what they saw.</p>
+            </div>
+            <pre class="term"><span class="p">›</span> search_knowledge("monthly revenue")
+<span class="p">›</span> run_query(select sum(revenue_usd) …)
+<span class="err">✗ column "revenue_usd" does not exist</span>
+<span class="p">›</span> <span class="ok">flag_knowledge("incorrect", "renamed to revenue_usd_net")</span></pre>
+          </li>
+
+          <li class="step">
+            <div class="step-text">
+              <div class="n">02</div>
+              <h3>It lands in Studio, live</h3>
+              <p>The flag shows up in the review inbox as it happens, with the agent, the concept and a suggested fix.</p>
+            </div>
+            <figure class="shot">
+              <Image src={flag} widths={[720, 1440, 2160]} sizes="(max-width: 860px) 100vw, 640px" alt="Studio inbox with a new flag: column revenue_usd does not exist, renamed to revenue_usd_net, from revenue-report-agent" />
+            </figure>
+          </li>
+
+          <li class="step">
+            <div class="step-text">
+              <div class="n">03</div>
+              <h3>The curator drafts a fix</h3>
+              <p>A background curator turns flags, agent traces and sources into a proposal: a diff with a citation for every change.</p>
+            </div>
+            <figure class="shot">
+              <Image src={proposal} widths={[720, 1440, 2160]} sizes="(max-width: 860px) 100vw, 640px" alt="A curator proposal: a split diff that renames revenue_usd to revenue_usd_net and cites the flag" />
+            </figure>
+          </li>
+
+          <li class="step">
+            <div class="step-text">
+              <div class="n">04</div>
+              <h3>A person approves it</h3>
+              <p>Review it like a pull request. Every change becomes a revision, verified by the person who approved it.</p>
+            </div>
+            <figure class="shot">
+              <Image src={approved} widths={[720, 1440, 2160]} sizes="(max-width: 860px) 100vw, 640px" alt="The proposal approved by Fiona Park, with the message: Applied. The knowledge is updated and verified by you." />
+            </figure>
+          </li>
+
+          <li class="step">
+            <div class="step-text">
+              <div class="n">05</div>
+              <h3>Every agent gets the fix</h3>
+              <p>The next search returns the reviewed revision, for every agent connected to the space.</p>
+            </div>
+            <pre class="term"><span class="p">›</span> search_knowledge("monthly revenue")
+<span class="dim">  data/bigquery/revenue  revision 2, human reviewed</span>
+<span class="p">›</span> run_query(select sum(revenue_usd_net) …)
+<span class="ok">✓ query succeeded</span></pre>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="studio">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Studio</h2>
+          <p>The review app that ships with Supaknowledge. It runs on your Supabase project and shows each person only what row level security lets them see.</p>
+        </div>
+        <div class="gallery">
+          <figure class="wide">
+            <div class="shot"><Image src={graph} widths={[720, 1440, 2210]} sizes="(max-width: 1168px) 100vw, 1120px" alt="Knowledge graph of 24 finance concepts and their links" /></div>
+            <figcaption>Knowledge graph: concepts, links and citations, filtered by kind, open flags and staleness</figcaption>
+          </figure>
+          <figure>
+            <div class="shot"><Image src={health} widths={[560, 1120, 1680]} sizes="(max-width: 860px) 100vw, 550px" alt="Health page with concept counts, trust tiers and the most flagged concepts" /></div>
+            <figcaption>Health: trust tiers, stale and never-used concepts, open flags</figcaption>
+          </figure>
+          <figure>
+            <div class="shot"><Image src={recap} widths={[560, 1120, 1680]} sizes="(max-width: 860px) 100vw, 550px" alt="Monthly knowledge recap with concepts added, top flagger and median time from flag to fix" /></div>
+            <figcaption>Monthly recap, ready to paste into Slack</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="new">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>New in 0.1</h2>
+        </div>
+        <ul class="features">
+          {features.map(([name, text]) => (
+            <li>
+              <strong>{name}</strong>
+              <span>{text}</span>
+            </li>
+          ))}
+        </ul>
+        <a class="more" href={`${GH}/blob/main/CHANGELOG.md`}>Full changelog</a>
+      </div>
+    </section>
+
+    <section id="supabase">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Built entirely on Supabase</h2>
+          <p>Every part runs on a Supabase primitive, so it works with <code>supabase start</code> on a laptop or on your own Supabase project.</p>
+        </div>
+        <table class="stack">
+          <thead>
+            <tr><th scope="col">Part</th><th scope="col">Supabase</th></tr>
+          </thead>
+          <tbody>
+            {stack.map(([part, primitive]) => (
+              <tr><td>{part}</td><td>{primitive}</td></tr>
+            ))}
+          </tbody>
+        </table>
+        <a class="more" href={`${GH}/blob/main/docs/architecture.md`}>Architecture</a>
+      </div>
+    </section>
+
+    <section id="start">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Get started</h2>
+        </div>
+        <div class="start">
+          <div class="card">
+            <h3>Try the demo</h3>
+            <p>Browse, search and flag the fictional Acme knowledge without an account, or connect your MCP client to it.</p>
+            <a class="button primary" href={DEMO}>Open the demo</a>
+          </div>
+          <div class="card">
+            <h3>Deploy to your Supabase project</h3>
+            <p>Sign in with Supabase, pick or create a project, and kf runs the migrations, secrets and Edge Functions.</p>
+            <pre class="term"><span class="p">$</span> git clone {GH}
+<span class="p">$</span> cd supaknowledge && npm install && npm run build:cli
+<span class="p">$</span> npx kf deploy --login</pre>
+            <a class="button" href={`${GH}/blob/main/docs/deploy.md`}>Deploy guide</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap">
+      <a class="brand" href="/">
+        <img src="/icon.svg" width="20" height="20" alt="" />
+        Supaknowledge
+      </a>
+      <span>Open source under Apache-2.0</span>
+      <nav aria-label="Footer">
+        <a href={GH}>GitHub</a>
+        <a href={DOCS}>Docs</a>
+        <a href="https://www.npmjs.com/package/@supaknowledge/cli">npm</a>
+        <a href="https://pypi.org/project/supaknowledge/">PyPI</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script>
+    for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
+      button.addEventListener("click", async () => {
+        const source = document.getElementById(button.dataset.copy ?? "");
+        if (!source) return;
+        try {
+          await navigator.clipboard.writeText(source.textContent ?? "");
+          button.textContent = "Copied";
+        } catch {
+          button.textContent = "Select and copy";
+        }
+        setTimeout(() => (button.textContent = "Copy"), 1600);
+      });
+    }
+  </script>
+</Base>
