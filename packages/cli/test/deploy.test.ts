@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { AUTH_SETTINGS } from "../src/commands/deploy.ts";
 import type { RunFn } from "../src/context.ts";
-import { extractTo, releaseSource, untarGz } from "../src/deploy/source.ts";
+import { cmdQuote, extractTo, npxCommand, releaseSource, untarGz } from "../src/deploy/source.ts";
 import { configWithoutSecrets, jsoncToJson, lineRedactor, mergeAllowList, parseDotenv, parseFunctionSizes, redactor, selectEnvSecrets, sqlLiteral } from "../src/deploy/lib.ts";
 import { harness, json, type Call, type Harness } from "./helpers.ts";
 
@@ -312,6 +312,34 @@ describe("release source", () => {
     mkdirSync(dest);
     assert.equal(extractTo(files, dest), 2);
     assert.equal(readFileSync(join(dest, long), "utf8"), "// long\n");
+  });
+
+  it("npx: npm's npx-cli.js next to node or on PATH, else bare npx, and cmd.exe with escaped arguments on Windows", () => {
+    const has = (...ok: string[]) => (p: string) => ok.includes(p.replaceAll("\\", "/"));
+    // next to node
+    assert.deepEqual(npxCommand("/n/bin/node", has("/n/bin/node_modules/npm/bin/npx-cli.js"), "", "linux"), { cmd: "/n/bin/node", args: ["/n/bin/node_modules/npm/bin/npx-cli.js"], cmdShell: false });
+    // npm elsewhere on PATH (lib layout)
+    assert.deepEqual(npxCommand("/n/bin/node", has("/opt/npm/lib/node_modules/npm/bin/npx-cli.js"), "/usr/bin:/opt/npm/bin", "darwin").args, ["/opt/npm/lib/node_modules/npm/bin/npx-cli.js"]);
+    // nothing found: bare npx on POSIX, cmd.exe on Windows (never a bare npx.cmd spawn)
+    assert.deepEqual(npxCommand("/n/bin/node", has(), "/usr/bin", "linux"), { cmd: "npx", args: [], cmdShell: false });
+    assert.deepEqual(npxCommand("C:/node/node.exe", has(), "C:/x;C:/y", "win32", "C:/Windows/system32/cmd.exe"), { cmd: "C:/Windows/system32/cmd.exe", args: ["/d", "/c", "npx"], cmdShell: true });
+    assert.equal(cmdQuote("supabase@^3.4.0"), "supabase@^^3.4.0");
+    assert.equal(cmdQuote("a&b|c<d>e(f)%g!"), "a^&b^|c^<d^>e^(f^)^%g^!");
+    assert.equal(cmdQuote("--remote=abcdefghijklmnopqrst"), "--remote=abcdefghijklmnopqrst");
+  });
+
+  it("a cache path that is not a release is never deleted: kf stops and names it", async () => {
+    const { h, dir } = setup();
+    const tgz = new Uint8Array(releaseTarball(h, dir, "supaknowledge-0.1.1"));
+    const target = join(h.dir, ".cache", "supaknowledge", "source", "v0.1.1");
+    mkdirSync(target, { recursive: true });
+    writeFileSync(join(target, "something-else"), "keep me");
+    await assert.rejects(
+      releaseSource({ tag: "v0.1.1", env: { HOME: h.dir }, fetch: async () => new Response(tgz), note: () => {}, random: () => "cccc" }),
+      /exists but is not a supaknowledge release/,
+    );
+    assert.equal(readFileSync(join(target, "something-else"), "utf8"), "keep me");
+    assert.deepEqual(readdirSync(join(h.dir, ".cache", "supaknowledge", "source")), ["v0.1.1"]); // staging cleaned up
   });
 
   it("refuses tarball paths that escape the destination", () => {

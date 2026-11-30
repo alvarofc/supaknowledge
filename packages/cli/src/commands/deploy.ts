@@ -19,7 +19,7 @@ import { CliError, type Ctx, type RunFn } from "../context.ts";
 import type { Runner } from "../program.ts";
 import { AccountApi, ApiError, ManagementApi, type AuthConfig, type Organization, type ProjectSummary } from "../deploy/api.ts";
 import { oauthSetup, supabaseAccessToken } from "../deploy/oauth.ts";
-import { bundledSource, findSourceRoot, isSourceTree, npxCommand, releaseSource, releaseTag, supabaseRange } from "../deploy/source.ts";
+import { bundledSource, cmdQuote, findSourceRoot, isSourceTree, npxCommand, releaseSource, releaseTag, supabaseRange } from "../deploy/source.ts";
 import { VERSION } from "../version.ts";
 import {
   configWithoutSecrets,
@@ -321,20 +321,22 @@ async function deploy(ctx: Ctx, opts: DeployOpts): Promise<void> {
    * The Supabase CLI: a clone's own (devDependency, after npm install), or for a downloaded release `npx --yes
    * supabase@<the range the release pins>`, which npm fetches once and caches.
    */
-  const supabaseBin = (): { cmd: string; args: string[]; label: string } => {
+  const supabaseBin = (): { cmd: string; args: string[]; label: string; quote: (a: string) => string } => {
     if (external) {
       const range = supabaseRange(dir);
       const npx = npxCommand(process.execPath);
-      return { cmd: npx.cmd, args: [...npx.args, "--yes", `supabase@${range}`], label: `Supabase CLI ${range} through npx` };
+      // through cmd.exe (Windows without npx-cli.js), arguments Node does not wrap in quotes need cmd's escaping
+      const quote = npx.cmdShell ? (a: string) => (/[\s"]/.test(a) ? a : cmdQuote(a)) : (a: string) => a;
+      return { cmd: npx.cmd, args: [...npx.args, ...["--yes", `supabase@${range}`].map(quote)], label: `Supabase CLI ${range} through npx`, quote };
     }
     const bin = join(dir, "node_modules", ".bin", "supabase");
     if (!existsSync(bin)) throw new CliError(`the Supabase CLI was not found at ${relative(io.cwd, bin) || bin}`, { hint: `run npm install in ${dir}` });
-    return { cmd: bin, args: [], label: "Supabase CLI found" };
+    return { cmd: bin, args: [], label: "Supabase CLI found", quote: (a) => a };
   };
   const supabase = async (args: string[], cwd: string) => {
     const stream = opts.verbose ? lineRedactor(redact, io.stderr) : undefined;
     const bin = supabaseBin();
-    const r = await runCmd(bin.cmd, [...bin.args, ...args], { cwd, env, onOutput: stream?.push });
+    const r = await runCmd(bin.cmd, [...bin.args, ...args.map(bin.quote)], { cwd, env, onOutput: stream?.push });
     stream?.flush();
     return { code: r.code, output: redact(r.output) };
   };

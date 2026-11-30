@@ -157,12 +157,12 @@ export async function releaseSource(opts: { tag: string; env: Env; fetch: FetchF
   try {
     extractTo(files, staging);
     if (!isSourceTree(staging)) throw new CliError(`the ${opts.tag} release has no ${SOURCE_PATHS.join(", ")}`, { hint: "pick another release with --source" });
-    // publish without ever deleting a tree another kf may already be deploying from: a concurrent run that renamed
-    // first wins and we use its copy; only a leftover that is not a source tree (an interrupted older layout) goes
+    // publish without ever deleting a directory: a concurrent run that renamed first wins and we use its copy. Something
+    // else at that path (not a source tree) is never removed here, since another run could be replacing it at the
+    // same moment; the person removes it.
     if (!publish(staging, dir)) {
       if (isSourceTree(dir)) return { dir, cached: true };
-      rmSync(dir, { recursive: true, force: true });
-      if (!publish(staging, dir) && !isSourceTree(dir)) throw new CliError(`could not write the ${opts.tag} release to ${dir}`);
+      throw new CliError(`${dir} exists but is not a supaknowledge release`, { hint: `remove that directory, then run kf deploy again` });
     }
   } finally {
     rmSync(staging, { recursive: true, force: true });
@@ -197,14 +197,26 @@ export function supabaseRange(dir: string): string {
 /**
  * How to run `npx` without a shell (Windows cannot spawn npx.cmd without one): node running npm's npx-cli.js, found
  * next to node, else next to any `npx` on PATH (npm's two layouts: <dir>/node_modules/npm and <dir>/../lib/node_modules/npm).
- * Only when neither exists, the bare `npx` (fine on macOS and Linux).
+ * Otherwise the bare `npx` on macOS and Linux, and `cmd.exe /d /c npx` on Windows (`cmdShell`: quote with cmdQuote).
  */
-export function npxCommand(execPath: string, exists: (p: string) => boolean = existsSync, pathEnv: string = process.env.PATH ?? "", pathSep: string = process.platform === "win32" ? ";" : ":"): { cmd: string; args: string[] } {
+export function npxCommand(
+  execPath: string,
+  exists: (p: string) => boolean = existsSync,
+  pathEnv: string = process.env.PATH ?? "",
+  platform: NodeJS.Platform = process.platform,
+  comSpec: string = process.env.ComSpec || "cmd.exe",
+): { cmd: string; args: string[]; cmdShell: boolean } {
+  const pathSep = platform === "win32" ? ";" : ":";
   const dirs = [dirname(execPath), ...pathEnv.split(pathSep).filter(Boolean)];
   for (const bin of dirs) {
     for (const cli of [join(bin, "node_modules", "npm", "bin", "npx-cli.js"), join(bin, "..", "lib", "node_modules", "npm", "bin", "npx-cli.js")]) {
-      if (exists(cli)) return { cmd: execPath, args: [cli] };
+      if (exists(cli)) return { cmd: execPath, args: [cli], cmdShell: false };
     }
   }
-  return { cmd: "npx", args: [] };
+  // Windows cannot spawn npx.cmd without a shell: go through cmd.exe, whose arguments then need cmdQuote
+  if (platform === "win32") return { cmd: comSpec, args: ["/d", "/c", "npx"], cmdShell: true };
+  return { cmd: "npx", args: [], cmdShell: false };
 }
+
+/** An argument for cmd.exe: its metacharacters (^ & | < > ( ) % !) escaped with ^, so `supabase@^3.4.0` survives. */
+export const cmdQuote = (arg: string): string => arg.replace(/[\^&|<>()%!]/g, "^$&");
