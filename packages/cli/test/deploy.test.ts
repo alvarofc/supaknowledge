@@ -524,6 +524,7 @@ describe("kf deploy", () => {
     assert.equal(b.runs[0]!.cwd, cached);
     assert.ok(b.runs[0]!.args.includes("db"));
     assert.ok(b.runs[1]!.args.includes("functions"));
+    assert.ok(b.runs[1]!.args.includes("--use-api"), "outside a clone functions bundle on Supabase's servers (no Docker)");
     assert.equal(h.calls.filter((c) => c.url === tarballUrl).length, 1);
 
     // second run: the cache, no download
@@ -541,6 +542,7 @@ describe("kf deploy", () => {
     assert.equal(r.code, 0, r.stderr);
     assert.match(r.stderr, /Deploying the clone at /);
     assert.equal(b.runs.find((x) => x.args.includes("db"))!.cwd, dir);
+    assert.ok(!b.runs.find((x) => x.args.includes("functions"))!.args.includes("--use-api"), "a clone keeps bundling with Docker unless --use-api");
   });
 
   it("two first-time downloads of one tag: the second keeps the first one's tree instead of deleting it", async () => {

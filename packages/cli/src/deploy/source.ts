@@ -178,7 +178,9 @@ function publish(from: string, to: string): boolean {
     return true;
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
-    if (code === "ENOTEMPTY" || code === "EEXIST" || code === "EPERM" || code === "EACCES") return false;
+    if (code === "ENOTEMPTY" || code === "EEXIST") return false;
+    // Windows reports an existing target as EPERM / EACCES; anywhere, a permission error with no target is real
+    if ((code === "EPERM" || code === "EACCES") && existsSync(to)) return false;
     throw e;
   }
 }

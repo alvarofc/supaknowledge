@@ -109,7 +109,7 @@ export function registerDeploy(program: Command, run: Runner): void {
     .option("--skip-functions", "skip deploying the Edge Functions (step 5)")
     .option("--skip-auth", "skip the Auth settings (step 6)")
     .option("--skip-check", "skip the post-deploy checks (step 7)")
-    .option("--use-api", "bundle functions on Supabase's servers instead of with Docker (passed to `supabase functions deploy`)")
+    .option("--use-api", "bundle functions on Supabase's servers instead of with Docker (passed to `supabase functions deploy`; always on outside a clone)")
     .option("--dry-run", "print what would run (secret names only) without changing anything")
     .option("--verbose", "stream the Supabase CLI's output")
     .addHelpText(
@@ -516,7 +516,8 @@ async function deploy(ctx: Ctx, opts: DeployOpts): Promise<void> {
   await step(5, "Edge Functions", opts.skipFunctions ? "--skip-functions" : false, async () => {
     const fnDir = join(dir, "supabase", "functions");
     const fns = readdirSync(fnDir).filter((f) => !f.startsWith("_") && !f.startsWith(".") && !NOT_DEPLOYED.has(f) && statSync(join(fnDir, f)).isDirectory());
-    const useApi = opts.useApi ? ["--use-api"] : [];
+    // outside a clone Node is the only requirement, so functions are bundled on Supabase's servers, not with Docker
+    const useApi = opts.useApi || external ? ["--use-api"] : [];
     if (dry) return { status: "planned", detail: `run supabase functions deploy --remote=${ref} --yes${useApi.length ? " --use-api" : ""} from a clean copy (${fns.join(", ")})` };
     supabaseBin();
     const tmp = mkdtempSync(join(tmpdir(), "kf-deploy-"));

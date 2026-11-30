@@ -28,7 +28,8 @@ folder below it, kf deploys that clone
 with its own Supabase CLI, after checking that `supabase/functions/_shared/core` matches `packages/core`. Anywhere
 else it deploys the `supabase/` tree (config, migrations, functions) that ships inside `@supaknowledge/cli`, so by
 default the CLI and the backend it deploys are the same version, and runs the Supabase CLI through
-`npx supabase@<the version the repository pins>`: Node is the only requirement. `--source v<version>` deploys another
+`npx supabase@<the version the repository pins>`, bundling the Edge Functions on Supabase's servers (`--use-api`):
+Node is the only requirement. In a clone, the functions are bundled with Docker unless you pass `--use-api`. `--source v<version>` deploys another
 release instead, downloaded from GitHub and cached in `~/.cache/supaknowledge/source/<tag>` (or `$XDG_CACHE_HOME`).
 `--dir <path>` points at a clone elsewhere.
 
