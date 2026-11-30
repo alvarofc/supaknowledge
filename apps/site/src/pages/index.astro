@@ -227,10 +227,9 @@ const stack = [
           </div>
           <div class="card">
             <h3>Deploy to your Supabase project</h3>
-            <p>Sign in with Supabase, pick or create a project, and kf runs the migrations, secrets and Edge Functions.</p>
-            <pre class="term"><span class="p">$</span> git clone {GH}
-<span class="p">$</span> cd supaknowledge && npm install && npm run build:cli
-<span class="p">$</span> npx kf deploy --login</pre>
+            <p>Sign in with Supabase, pick or create a project, and kf runs the migrations, secrets and Edge Functions. No clone needed.</p>
+            <pre class="term"><span class="p">$</span> npm i -g @supaknowledge/cli
+<span class="p">$</span> kf deploy --login</pre>
             <a class="button" href={`${GH}/blob/main/docs/deploy.md`}>Deploy guide</a>
           </div>
         </div>

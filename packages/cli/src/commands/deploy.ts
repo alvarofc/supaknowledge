@@ -19,6 +19,8 @@ import { CliError, type Ctx, type RunFn } from "../context.ts";
 import type { Runner } from "../program.ts";
 import { AccountApi, ApiError, ManagementApi, type AuthConfig, type Organization, type ProjectSummary } from "../deploy/api.ts";
 import { oauthSetup, supabaseAccessToken } from "../deploy/oauth.ts";
+import { isSourceTree, npxCommand, releaseSource, releaseTag, supabaseRange } from "../deploy/source.ts";
+import { VERSION } from "../version.ts";
 import {
   configWithoutSecrets,
   formatMB,
@@ -62,6 +64,7 @@ interface DeployOpts {
   createProject?: string;
   region?: string;
   dir?: string;
+  source?: string;
   accessTokenStdin?: boolean;
   publicUrl?: string;
   studioUrl?: string[];
@@ -95,7 +98,8 @@ export function registerDeploy(program: Command, run: Runner): void {
     .option("--org <slug>", "with --login: the organization to pick a project from or create one in")
     .option("--create-project <name>", "with --login: create a new project with this name, wait until it is ready, then deploy")
     .option("--region <region>", "with --create-project: the region, e.g. us-east-1 (default: Supabase's choice)")
-    .option("--dir <path>", "the supaknowledge repository clone (default: the current directory)")
+    .option("--dir <path>", "a clone of the supaknowledge repository to deploy (default: the current directory when it is one)")
+    .option("--source <tag>", "outside a clone: the release to download and deploy, e.g. v0.1.1 (default: the release of this kf)")
     .option("--access-token-stdin", "read the Supabase personal access token from stdin (default: SUPABASE_ACCESS_TOKEN)")
     .option("--public-url <url>", "KF_PUBLIC_URL: the API origin MCP clients see (default: https://<ref>.supabase.co)")
     .option("--studio-url <url>", "Studio origin: becomes the Site URL and is added to the redirect URLs (repeatable or comma-separated; the first is the Site URL)", collect)
@@ -122,8 +126,9 @@ Steps:
   [6/7] Auth             OAuth 2.1 server, Before User Created hook, Site URL / redirect URLs (--studio-url)
   [7/7] Check            MCP metadata, the internal secret (calls embed like cron does), OAuth metadata
 
-Run it from a clone of the supaknowledge repository (after npm install). Studio hosting stays manual
-(docs/deploy.md#5-studio).
+In a clone of the supaknowledge repository (after npm install), kf deploys that clone. Anywhere else it downloads
+the release that matches this kf (or --source) from GitHub, caches it in ~/.cache/supaknowledge/source, and runs
+the Supabase CLI through npx. Studio hosting stays manual (docs/deploy.md#5-studio).
 
 --login signs in with Supabase's OAuth for integrations, through the Supaknowledge project's OAuth app. To use your
 own app, set KF_SUPABASE_OAUTH_CLIENT_ID and either KF_SUPABASE_OAUTH_BROKER_URL or KF_SUPABASE_OAUTH_CLIENT_SECRET
@@ -188,10 +193,12 @@ async function deploy(ctx: Ctx, opts: DeployOpts): Promise<void> {
   if (opts.login && !ref && !opts.createProject && !io.stdinIsTTY) {
     throw usage("--login without --project-ref needs a terminal to pick a project", "pass --project-ref <ref> or --create-project <name>");
   }
-  const dir = resolve(io.cwd, opts.dir ?? ".");
-  for (const p of ["supabase/config.jsonc", "supabase/migrations", "supabase/functions"]) {
-    if (!existsSync(join(dir, p))) throw usage("run kf deploy from a clone of the supaknowledge repository (or pass --dir)", `${join(dir, p)} not found`);
-  }
+  let dir = resolve(io.cwd, opts.dir ?? ".");
+  // the current directory is a clone: deploy it; --dir must be one; anywhere else: the matching release
+  const local = isSourceTree(dir);
+  if (opts.dir !== undefined && !local) throw usage("--dir is not a clone of the supaknowledge repository", `${dir} has no supabase/config.jsonc, migrations and functions`);
+  if (local && opts.source) throw usage("--source is for running outside a clone", "leave the clone, or drop --source to deploy it");
+  const tag = local ? null : releaseTag(VERSION, opts.source);
   let publicOverride: string | undefined;
   if (opts.publicUrl) {
     const o = parseOrigin(opts.publicUrl);
@@ -223,6 +230,12 @@ async function deploy(ctx: Ctx, opts: DeployOpts): Promise<void> {
     fileSel = selectEnvSecrets(parseDotenv(text));
   }
   const randomHex = io.randomHex ?? defaultRandomHex;
+  if (tag) {
+    // before the sign-in: a missing release fails without asking anyone to authorize anything
+    const src = await releaseSource({ tag, env: io.env, fetch: io.fetch, note: (m) => ctx.note(m), random: () => randomHex(4) });
+    dir = src.dir;
+    ctx.note(`Deploying supaknowledge ${tag} (${src.cached ? "cached" : "downloaded"} at ${dir})`);
+  }
   let token: string;
   let created: { ref: string; name: string; organization: string } | null = null;
   if (oauth) {
@@ -293,15 +306,24 @@ async function deploy(ctx: Ctx, opts: DeployOpts): Promise<void> {
     say(`      ${status === "planned" ? c.cyan("would") : c.green("✓")} ${out.detail}`);
   };
 
-  /** The repo's Supabase CLI (devDependency). */
-  const supabaseBin = (): string => {
+  /**
+   * The Supabase CLI: a clone's own (devDependency, after npm install), or for a downloaded release `npx --yes
+   * supabase@<the range the release pins>`, which npm fetches once and caches.
+   */
+  const supabaseBin = (): { cmd: string; args: string[]; label: string } => {
+    if (tag) {
+      const range = supabaseRange(dir);
+      const npx = npxCommand(process.execPath);
+      return { cmd: npx.cmd, args: [...npx.args, "--yes", `supabase@${range}`], label: `Supabase CLI ${range} through npx` };
+    }
     const bin = join(dir, "node_modules", ".bin", "supabase");
     if (!existsSync(bin)) throw new CliError(`the Supabase CLI was not found at ${relative(io.cwd, bin) || bin}`, { hint: `run npm install in ${dir}` });
-    return bin;
+    return { cmd: bin, args: [], label: "Supabase CLI found" };
   };
   const supabase = async (args: string[], cwd: string) => {
     const stream = opts.verbose ? lineRedactor(redact, io.stderr) : undefined;
-    const r = await runCmd(supabaseBin(), args, { cwd, env, onOutput: stream?.push });
+    const bin = supabaseBin();
+    const r = await runCmd(bin.cmd, [...bin.args, ...args], { cwd, env, onOutput: stream?.push });
     stream?.flush();
     return { code: r.code, output: redact(r.output) };
   };
@@ -314,15 +336,13 @@ async function deploy(ctx: Ctx, opts: DeployOpts): Promise<void> {
   // (the Supabase CLI is needed by steps 2 and 5; functions bundle supabase/functions/_shared/core, a copy of
   // packages/core, so a stale copy is refused here rather than after migrations and secrets changed)
   const needsCli = !dry && (!opts.skipDb || !opts.skipFunctions);
+  // a release was checked in CI when it was tagged; only a clone can have a stale copy
   const checkShared = join(dir, "scripts", "check-shared.mjs");
-  const runCheckShared = !opts.skipFunctions && existsSync(checkShared);
+  const runCheckShared = !tag && !opts.skipFunctions && existsSync(checkShared);
   if (needsCli || runCheckShared) {
     await step(0, "Preflight", false, async () => {
       const parts: string[] = [];
-      if (needsCli) {
-        supabaseBin();
-        parts.push("Supabase CLI found");
-      }
+      if (needsCli) parts.push(supabaseBin().label);
       if (runCheckShared) {
         const r = await runCmd(process.execPath, [checkShared], { cwd: dir, env });
         if (r.code !== 0) throw failed("supabase/functions/_shared/core is out of date with packages/core", redact(r.output), "run npm run sync:shared, then kf deploy again");
@@ -638,7 +658,7 @@ async function deploy(ctx: Ctx, opts: DeployOpts): Promise<void> {
       "",
       c.bold("Next steps"),
       `  1. Studio (docs/deploy.md#5-studio): set VITE_SUPABASE_URL=${projectUrl}`,
-      `     and VITE_SUPABASE_PUBLISHABLE_KEY=${key}, deploy apps/studio${studio.length ? "" : ", then run kf deploy again with --studio-url <studio-url> --skip-db --skip-functions"}`,
+      `     and VITE_SUPABASE_PUBLISHABLE_KEY=${key}, deploy ${tag ? join(dir, "apps", "studio") : "apps/studio"}${studio.length ? "" : ", then run kf deploy again with --studio-url <studio-url> --skip-db --skip-functions"}`,
       `  2. Sign up in Studio, then: kf login --url ${projectUrl} --publishable-key ${key} --email you@example.com`,
       "  3. kf init --workspace <workspace> --space <space>",
       `  4. claude mcp add --transport http supaknowledge '${mcpShown}?space=<workspace>/<space>'   (or: kf mcp-config)`,

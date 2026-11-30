@@ -6,19 +6,32 @@ Supabase.
 
 ## Deploy with `kf deploy` (recommended)
 
-Create a project in the [Supabase dashboard](https://supabase.com/dashboard) and a personal access token at
-[supabase.com/dashboard/account/tokens](https://supabase.com/dashboard/account/tokens) (or sign in with the browser
-instead: [`kf deploy --login`](#deploy-with-kf-deploy---login)). Then, from a clone of this repository (after
-`npm install && npm run build:cli`):
+The shortest path needs only the CLI and a browser: it signs in with Supabase, lets you pick or create a project, and
+deploys the release that matches the CLI ([`--login`](#deploy-with-kf-deploy---login)):
+
+```bash
+npm install -g @supaknowledge/cli
+kf deploy --login
+```
+
+With a personal access token from
+[supabase.com/dashboard/account/tokens](https://supabase.com/dashboard/account/tokens) instead:
 
 ```bash
 export SUPABASE_ACCESS_TOKEN=sbp_...
-npx kf deploy --project-ref <project-ref> --dry-run       # the plan: commands, secret names, Auth fields
-npx kf deploy --project-ref <project-ref> --env-file ./hosted.env --studio-url https://studio.example.com
+kf deploy --project-ref <project-ref> --dry-run       # the plan: commands, secret names, Auth fields
+kf deploy --project-ref <project-ref> --env-file ./hosted.env --studio-url https://studio.example.com
 ```
 
+**What it deploys.** In a clone of this repository (after `npm install && npm run build:cli`), kf deploys that clone
+with its own Supabase CLI, after checking that `supabase/functions/_shared/core` matches `packages/core`. Anywhere
+else it downloads the GitHub release that matches the CLI's version (`--source v<version>` picks another), caches it
+in `~/.cache/supaknowledge/source/<tag>` (or `$XDG_CACHE_HOME`), and runs the Supabase CLI through
+`npx supabase@<the version the release pins>`, so Node is the only requirement. `--dir <path>` points at a clone
+elsewhere.
+
 It runs the steps below for you, printing `[n/7]` with ✓, skipped or ✗ for each, and stops at the first failure.
-Before step 1 it checks that the repository's Supabase CLI is installed (`npm install`) and that
+In a clone, before step 1 it checks that the repository's Supabase CLI is installed (`npm install`) and that
 `supabase/functions/_shared/core` matches `packages/core` (`npm run sync:shared`), so those failures change nothing.
 
 1. **Project**: checks the project and the token through the Management API.

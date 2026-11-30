@@ -17,6 +17,10 @@ contain breaking changes.
 
 ### Added
 
+- **`kf deploy` without a clone.** Outside a clone of the repository it downloads the GitHub release that matches the
+  CLI (`--source v<version>` for another), caches it in `~/.cache/supaknowledge/source`, and runs the Supabase CLI
+  through npx, so `npm install -g @supaknowledge/cli && kf deploy --login` is the whole setup. In a clone it deploys
+  the clone, as before.
 - **supaknowledge.com**: the landing page (`apps/site`, Astro on Cloudflare Workers).
 
 ## [0.1.0] - 2026-11-29

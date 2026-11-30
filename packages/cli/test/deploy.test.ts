@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { AUTH_SETTINGS } from "../src/commands/deploy.ts";
 import type { RunFn } from "../src/context.ts";
+import { extractTo, untarGz } from "../src/deploy/source.ts";
 import { configWithoutSecrets, jsoncToJson, lineRedactor, mergeAllowList, parseDotenv, parseFunctionSizes, redactor, selectEnvSecrets, sqlLiteral } from "../src/deploy/lib.ts";
 import { harness, json, type Call, type Harness } from "./helpers.ts";
 
@@ -47,6 +49,17 @@ function makeRepo(h: Harness): string {
   mkdirSync(join(dir, "node_modules", ".bin"), { recursive: true });
   writeFileSync(join(dir, "node_modules", ".bin", "supabase"), "");
   return dir;
+}
+
+/** A GitHub-style release tarball of `dir`: one top-level directory, pax headers for long paths. */
+function releaseTarball(h: Harness, dir: string, top: string): Buffer {
+  const stage = join(h.dir, "tar-stage");
+  rmSync(stage, { recursive: true, force: true });
+  cpSync(dir, join(stage, top), { recursive: true });
+  const out = join(h.dir, "release.tar.gz");
+  // COPYFILE_DISABLE: macOS tar would add ._ AppleDouble entries
+  execFileSync("tar", ["--format", "pax", "-czf", out, "-C", stage, top], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
+  return readFileSync(out);
 }
 
 interface RunCall {
@@ -244,6 +257,30 @@ describe("deploy helpers", () => {
   });
 });
 
+describe("release source", () => {
+  it("unpacks a pax tarball with long paths and drops the top-level directory", () => {
+    const h = harness({ loggedIn: false, project: false });
+    const src = join(h.dir, "src");
+    const long = `supabase/functions/${"a".repeat(60)}/${"b".repeat(60)}/index.ts`;
+    mkdirSync(join(src, long, ".."), { recursive: true });
+    writeFileSync(join(src, long), "// long\n");
+    writeFileSync(join(src, "README.md"), "hi\n");
+    const files = untarGz(releaseTarball(h, src, "supaknowledge-0.1.1"));
+    const paths = files.filter((f) => !f.dir).map((f) => f.path).sort();
+    assert.deepEqual(paths, ["supaknowledge-0.1.1/README.md", `supaknowledge-0.1.1/${long}`]);
+    const dest = join(h.dir, "out");
+    mkdirSync(dest);
+    assert.equal(extractTo(files, dest), 2);
+    assert.equal(readFileSync(join(dest, long), "utf8"), "// long\n");
+  });
+
+  it("refuses tarball paths that escape the destination", () => {
+    const h = harness({ loggedIn: false, project: false });
+    assert.throws(() => extractTo([{ path: "top/../../evil.txt", data: Buffer.from("x") }], join(h.dir, "dest")), /unsafe path/);
+    assert.equal(existsSync(join(h.dir, "evil.txt")), false);
+  });
+});
+
 describe("kf deploy", () => {
   it("--help shows the steps", async () => {
     const h = harness({ loggedIn: false, project: false });
@@ -253,11 +290,20 @@ describe("kf deploy", () => {
     assert.match(r.stdout, /\[7\/7\] Check/);
   });
 
-  it("refuses to run outside a repository clone, and without a token", async () => {
+  it("refuses a --dir that is not a clone, a development build outside a clone, and a missing token", async () => {
     const { h, dir } = setup();
-    let r = await h.runIn(h.dir, "deploy", "--project-ref", REF);
+    let r = await h.runIn(h.dir, "deploy", "--project-ref", REF, "--dir", h.dir);
     assert.equal(r.code, 2);
-    assert.match(r.stderr, /run kf deploy from a clone of the supaknowledge repository \(or pass --dir\)/);
+    assert.match(r.stderr, /--dir is not a clone of the supaknowledge repository/);
+    r = await h.runIn(h.dir, "deploy", "--project-ref", REF);
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /development build/);
+    r = await h.runIn(dir, "deploy", "--project-ref", REF, "--source", "v0.1.1");
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /--source is for running outside a clone/);
+    r = await h.runIn(h.dir, "deploy", "--project-ref", REF, "--source", "main");
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /release tag like v0.1.1/);
     delete h.env.SUPABASE_ACCESS_TOKEN;
     r = await h.run("deploy", "--project-ref", REF, "--dir", dir);
     assert.equal(r.code, 2);
@@ -353,6 +399,47 @@ describe("kf deploy", () => {
     r = await h.run("deploy", "--project-ref", REF, "--dir", dir, "--skip-db", "--skip-functions");
     assert.equal(r.code, 1);
     assert.match(r.stderr, /expected the project's custom KF_PUBLIC_URL/);
+  });
+
+  it("outside a clone: downloads the release once, caches it, and runs the Supabase CLI through npx", async () => {
+    const { h, dir, b } = setup();
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ devDependencies: { supabase: "^3.9.0" } }));
+    const tgz = releaseTarball(h, dir, "supaknowledge-0.1.1");
+    const tarballUrl = "https://codeload.github.com/alvarofc/supaknowledge/tar.gz/refs/tags/v0.1.1";
+    h.routes.unshift(async (c) => (c.url === tarballUrl ? new Response(new Uint8Array(tgz)) : undefined));
+    const away = join(h.dir, "elsewhere");
+    mkdirSync(away);
+
+    let r = await h.runIn(away, "deploy", "--project-ref", REF, "--source", "v0.1.1");
+    assert.equal(r.code, 0, r.stderr);
+    const cached = join(h.dir, ".cache", "supaknowledge", "source", "v0.1.1");
+    assert.match(r.stderr, /Deploying supaknowledge v0\.1\.1 \(downloaded at /);
+    assert.ok(existsSync(join(cached, "supabase", "config.jsonc")));
+    // only the Supabase CLI runs (no _shared/core check: the release was checked when it was tagged), through npx
+    assert.equal(b.runs.length, 2);
+    for (const run of b.runs) {
+      const at = run.args.indexOf("supabase@^3.9.0");
+      assert.ok(at > 0 && run.args[at - 1] === "--yes", run.args.join(" "));
+    }
+    assert.equal(b.runs[0]!.cwd, cached);
+    assert.ok(b.runs[0]!.args.includes("db"));
+    assert.ok(b.runs[1]!.args.includes("functions"));
+    assert.equal(h.calls.filter((c) => c.url === tarballUrl).length, 1);
+
+    // second run: the cache, no download
+    r = await h.runIn(away, "deploy", "--project-ref", REF, "--source", "v0.1.1", "--skip-db", "--skip-functions");
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stderr, /\(cached at /);
+    assert.equal(h.calls.filter((c) => c.url === tarballUrl).length, 1);
+  });
+
+  it("outside a clone: a release that does not exist stops before any Management API call", async () => {
+    const { h } = setup();
+    h.routes.unshift(async (c) => (c.url.startsWith("https://codeload.github.com/") ? new Response("Not Found", { status: 404 }) : undefined));
+    const r = await h.runIn(h.dir, "deploy", "--project-ref", REF, "--source", "v9.9.9");
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /no release v9\.9\.9/);
+    assert.equal(mgmt(h.calls).length, 0);
   });
 
   it("happy path: creates the Vault secret and pushes the same value to the functions, in order", async () => {

@@ -1,0 +1,163 @@
+// `kf deploy` outside a clone: the repository files it deploys (supabase/migrations, supabase/functions,
+// supabase/config.jsonc) come from the GitHub release tarball of the matching tag, cached under
+// $XDG_CACHE_HOME/supaknowledge/source/<tag>. The Supabase CLI then runs through npx, at the version range the
+// repository pins, since a downloaded tree has no node_modules.
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, normalize, sep } from "node:path";
+import { gunzipSync } from "node:zlib";
+import type { Env } from "../config.ts";
+import { CliError, type FetchFn } from "../context.ts";
+
+export const SOURCE_REPO = "alvarofc/supaknowledge";
+/** What `kf deploy` reads from the tree; a directory with all three is a usable source. */
+export const SOURCE_PATHS = ["supabase/config.jsonc", "supabase/migrations", "supabase/functions"] as const;
+const DEFAULT_SUPABASE_RANGE = "^3.4.0";
+const TAG_RE = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+export const isSourceTree = (dir: string): boolean => SOURCE_PATHS.every((p) => existsSync(join(dir, p)));
+
+export function cacheDir(env: Env): string {
+  const base = env.XDG_CACHE_HOME || join(env.HOME || homedir(), ".cache");
+  return join(base, "supaknowledge");
+}
+
+/** The release tag for this kf: v<version>; development builds have none. */
+export function releaseTag(version: string, override?: string): string {
+  const tag = override?.trim() || `v${version}`;
+  if (!override && /-dev$/.test(version)) {
+    throw new CliError("this kf is a development build, so there is no release to download", {
+      exitCode: 2,
+      hint: "run kf deploy from a clone of the supaknowledge repository, pass --dir <clone>, or pick a release with --source v<version>",
+    });
+  }
+  if (!TAG_RE.test(tag)) throw new CliError(`--source must be a release tag like v0.1.1, got "${tag}"`, { exitCode: 2 });
+  return tag;
+}
+
+/**
+ * Files of a .tar.gz, for the subset of tar that `git archive` (GitHub's tarballs) writes: ustar headers, a pax global
+ * header, pax extended headers for long paths, and GNU long names. Directories come back with `dir: true`; symlinks
+ * and other entry types are skipped.
+ */
+export interface TarEntry {
+  path: string;
+  data: Buffer;
+  dir?: boolean;
+}
+
+export function untarGz(gz: Uint8Array): TarEntry[] {
+  const buf = gunzipSync(gz);
+  const files: TarEntry[] = [];
+  const str = (b: Buffer) => b.toString("utf8").replace(/\0.*$/s, "");
+  let off = 0;
+  let longName: string | undefined;
+  while (off + 512 <= buf.length) {
+    const h = buf.subarray(off, off + 512);
+    if (h.every((b) => b === 0)) break;
+    const size = parseInt(str(h.subarray(124, 136)).trim() || "0", 8);
+    const type = String.fromCharCode(h[156] || 48);
+    const prefix = str(h.subarray(345, 500));
+    const name = str(h.subarray(0, 100));
+    const data = buf.subarray(off + 512, off + 512 + size);
+    off += 512 + Math.ceil(size / 512) * 512;
+    if (type === "x") {
+      // pax records: "<len> <key>=<value>\n"
+      for (const m of data.toString("utf8").matchAll(/\d+ ([^=]+)=([^\n]*)\n/g)) if (m[1] === "path") longName = m[2];
+      continue;
+    }
+    if (type === "L") {
+      longName = str(data);
+      continue;
+    }
+    if (type === "g") continue;
+    const path = longName ?? (prefix ? `${prefix}/${name}` : name);
+    longName = undefined;
+    if (type === "0" || type === "\0" || type === "7") files.push({ path, data: Buffer.from(data) });
+    else if (type === "5") files.push({ path: path.replace(/\/+$/, ""), data: Buffer.alloc(0), dir: true });
+  }
+  return files;
+}
+
+/** Writes the tarball's entries under `dest`, dropping the top-level directory GitHub adds. Refuses paths that escape. Returns the number of files. */
+export function extractTo(files: TarEntry[], dest: string): number {
+  let n = 0;
+  for (const f of files) {
+    const rel = f.path.split("/").slice(1).join("/");
+    if (!rel) continue;
+    const target = normalize(join(dest, rel));
+    if (!target.startsWith(dest + sep)) throw new CliError(`the release tarball has an unsafe path: ${f.path}`);
+    if (f.dir) {
+      mkdirSync(target, { recursive: true });
+      continue;
+    }
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, f.data);
+    n++;
+  }
+  return n;
+}
+
+/**
+ * The supaknowledge tree for `tag`: the cached copy, or the GitHub tarball downloaded and unpacked into the cache.
+ * Git does not store empty directories, so supabase/migrations always has files in a release.
+ */
+export async function releaseSource(opts: { tag: string; env: Env; fetch: FetchFn; note: (m: string) => void; random: () => string }): Promise<{ dir: string; cached: boolean }> {
+  const root = join(cacheDir(opts.env), "source");
+  const dir = join(root, opts.tag);
+  if (isSourceTree(dir)) return { dir, cached: true };
+  const url = `https://codeload.github.com/${SOURCE_REPO}/tar.gz/refs/tags/${opts.tag}`;
+  opts.note(`Downloading supaknowledge ${opts.tag} from github.com/${SOURCE_REPO}...`);
+  let res: Response;
+  try {
+    res = await opts.fetch(url, { signal: AbortSignal.timeout(120_000) });
+  } catch (e) {
+    throw new CliError(`could not download supaknowledge ${opts.tag}: ${(e as Error).message}`, { hint: "check the connection, or run kf deploy from a clone of the repository" });
+  }
+  if (res.status === 404) {
+    throw new CliError(`supaknowledge has no release ${opts.tag} on GitHub`, { exitCode: 2, hint: "pick one with --source v<version>, or run kf deploy from a clone of the repository" });
+  }
+  if (!res.ok) throw new CliError(`could not download supaknowledge ${opts.tag}: HTTP ${res.status}`, { hint: "try again, or run kf deploy from a clone of the repository" });
+  let files: TarEntry[];
+  try {
+    files = untarGz(new Uint8Array(await res.arrayBuffer()));
+  } catch (e) {
+    throw new CliError(`the download of supaknowledge ${opts.tag} is not a valid .tar.gz: ${(e as Error).message}`);
+  }
+  // unpack next to the final directory, then rename, so an interrupted download never looks complete
+  const staging = join(root, `.${opts.tag}-${opts.random()}`);
+  mkdirSync(staging, { recursive: true });
+  try {
+    extractTo(files, staging);
+    if (!isSourceTree(staging)) throw new CliError(`the ${opts.tag} release has no ${SOURCE_PATHS.join(", ")}`, { hint: "pick another release with --source" });
+    rmSync(dir, { recursive: true, force: true });
+    renameSync(staging, dir);
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+  return { dir, cached: false };
+}
+
+/** The Supabase CLI version range the tree's package.json pins (devDependencies.supabase). */
+export function supabaseRange(dir: string): string {
+  try {
+    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { devDependencies?: Record<string, string> };
+    const r = pkg.devDependencies?.supabase?.trim();
+    if (r && /^[\^~]?\d+\.\d+\.\d+$/.test(r)) return r;
+  } catch {
+    /* default */
+  }
+  return DEFAULT_SUPABASE_RANGE;
+}
+
+/**
+ * How to run `npx`: through node with npm's npx-cli.js when it sits next to node (works on Windows without a shell),
+ * else the `npx` on PATH.
+ */
+export function npxCommand(execPath: string, exists: (p: string) => boolean = existsSync): { cmd: string; args: string[] } {
+  const bin = dirname(execPath);
+  for (const cli of [join(bin, "node_modules", "npm", "bin", "npx-cli.js"), join(bin, "..", "lib", "node_modules", "npm", "bin", "npx-cli.js")]) {
+    if (exists(cli)) return { cmd: execPath, args: [cli] };
+  }
+  return { cmd: "npx", args: [] };
+}
