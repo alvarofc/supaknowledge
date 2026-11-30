@@ -110,7 +110,11 @@ describe("Supabase OAuth setup", () => {
         assert.deepEqual(out, { kind: "broker", clientId: PROJECT_OAUTH_CLIENT_ID, brokerUrl: PROJECT_OAUTH_BROKER_URL }, JSON.stringify(env));
         continue;
       }
-      if (!out) continue; // refusing is always safe
+      // exactly two complete setups resolve; everything else that sets something is a usage error
+      const key = [...set].sort().join("+");
+      const valid = ["KF_SUPABASE_OAUTH_BROKER_URL+KF_SUPABASE_OAUTH_CLIENT_ID", "KF_SUPABASE_OAUTH_CLIENT_ID+KF_SUPABASE_OAUTH_CLIENT_SECRET", "KF_SUPABASE_OAUTH_CLIENT_ID+KF_SUPABASE_OAUTH_CLIENT_SECRET+KF_SUPABASE_OAUTH_PORT"];
+      assert.equal(out !== null, valid.includes(key), `${key}: ${out ? "resolved" : "refused"}`);
+      if (!out) continue;
       // a result never uses the project's app once anything is set, and reflects every set variable
       assert.equal(out.clientId, "my-id", JSON.stringify(env));
       if (out.kind === "broker") assert.deepEqual([...set].sort(), ["KF_SUPABASE_OAUTH_BROKER_URL", "KF_SUPABASE_OAUTH_CLIENT_ID"], JSON.stringify(env));

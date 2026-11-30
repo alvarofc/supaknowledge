@@ -98,7 +98,7 @@ export function registerDeploy(program: Command, run: Runner): void {
     .option("--org <slug>", "with --login: the organization to pick a project from or create one in")
     .option("--create-project <name>", "with --login: create a new project with this name, wait until it is ready, then deploy")
     .option("--region <region>", "with --create-project: the region, e.g. us-east-1 (default: Supabase's choice)")
-    .option("--dir <path>", "a clone of the supaknowledge repository to deploy (default: the current directory when it is one)")
+    .option("--dir <path>", "the root of a supaknowledge clone to deploy (default: the clone the current directory is in, found like git does)")
     .option("--source <tag>", "outside a clone: download and deploy this release instead of the one shipped with kf, e.g. v0.1.1")
     .option("--access-token-stdin", "read the Supabase personal access token from stdin (default: SUPABASE_ACCESS_TOKEN)")
     .option("--public-url <url>", "KF_PUBLIC_URL: the API origin MCP clients see (default: https://<ref>.supabase.co)")

@@ -12,6 +12,8 @@ contain breaking changes.
 
 - **`kf deploy --login` works without setup.** With no `KF_SUPABASE_OAUTH_*` variables it signs in through the
   project's OAuth app and token broker. A client id of your own still needs its broker URL or client secret.
+  Settings that used to be ignored without a word are now usage errors: a broker URL together with a client secret
+  (the secret used to win), and `KF_SUPABASE_OAUTH_PORT` without a client secret (a broker sign-in uses any free port).
 - **The public demo moved** to [demo.supaknowledge.com](https://demo.supaknowledge.com); the workers.dev address
   keeps working.
 

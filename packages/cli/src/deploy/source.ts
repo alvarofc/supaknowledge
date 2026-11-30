@@ -82,7 +82,8 @@ export function untarGz(gz: Uint8Array): TarEntry[] {
     const sizeField = str(h.subarray(124, 136)).trim();
     if (!/^[0-7]*$/.test(sizeField)) throw new Error(`unsupported tar size field at byte ${off}`);
     const size = parseInt(sizeField || "0", 8);
-    if (off + 512 + size > buf.length) throw new Error(`truncated tar entry at byte ${off}`);
+    // the entry's data and its padding to the next 512-byte block must both be present
+    if (off + 512 + Math.ceil(size / 512) * 512 > buf.length) throw new Error(`truncated tar entry at byte ${off}`);
     const type = String.fromCharCode(h[156] || 48);
     const prefix = str(h.subarray(345, 500));
     const name = str(h.subarray(0, 100));
