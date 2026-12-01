@@ -1,6 +1,6 @@
 {
   "name": "@supaknowledge/mastra",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Supaknowledge for Mastra agents: knowledge tools (search, read, skills, flag), a system-prompt snippet, and trace capture of agent runs into Supaknowledge.",
   "keywords": [
     "supaknowledge",
@@ -58,7 +58,7 @@
   },
   "devDependencies": {
     "@mastra/core": "1.85.0",
-    "@supaknowledge/sdk": "0.1.0",
+    "@supaknowledge/sdk": "0.1.1",
     "esbuild": "0.28.2",
     "typescript": "7.0.2",
     "zod": "4.6.7"

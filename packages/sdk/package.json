@@ -1,6 +1,6 @@
 {
   "name": "@supaknowledge/sdk",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Supaknowledge client SDK: search, read and flag knowledge, load skills, record traces, and expose Supaknowledge as tools for any OpenAI-compatible or JSON Schema tool loop. Runs in Node, Deno, browsers and edge runtimes.",
   "keywords": [
     "supaknowledge",

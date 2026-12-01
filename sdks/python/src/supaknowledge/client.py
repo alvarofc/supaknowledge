@@ -15,7 +15,7 @@ from .tools import ToolFormat, handle_tool_call, handle_tool_calls, knowledge_to
 from .trace import TraceRecorder
 from .types import Concept, ConceptKind, FlagKind, SearchResult, Skill, SkillSummary, ToolCallResult
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
 Transport = Literal["mcp", "rest", "auto"]

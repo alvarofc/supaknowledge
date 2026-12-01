@@ -28,7 +28,7 @@ import type {
   SkillSummary,
 } from "./types.ts";
 
-export const SDK_VERSION = "0.1.0";
+export const SDK_VERSION = "0.1.1";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function asArray<T>(v: unknown, ...keys: string[]): T[] {

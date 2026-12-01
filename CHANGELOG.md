@@ -8,6 +8,8 @@ contain breaking changes.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-01
+
 ### Security
 
 Fixes for counterexamples found by an audit of the code's implicit invariants (each reproduced against 0.1.0; each
@@ -247,5 +249,6 @@ Fixes from the second (verification) review round:
 - Docs: `supaknowledge-title` is exported for skills whose title differs from their first heading, so titles
   round-trip.
 
-[Unreleased]: https://github.com/alvarofc/supaknowledge/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/alvarofc/supaknowledge/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/alvarofc/supaknowledge/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/alvarofc/supaknowledge/releases/tag/v0.1.0
