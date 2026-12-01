@@ -1,6 +1,6 @@
 {
   "name": "@supaknowledge/cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "kf: the Supaknowledge command line. Log in, import/export OKF bundles and Agent Skills, pull skills for Claude Code, review proposals, manage agents and sources.",
   "keywords": [
     "supaknowledge",
@@ -53,7 +53,7 @@
   },
   "devDependencies": {
     "@supaknowledge/core": "0.1.0",
-    "@supaknowledge/sdk": "0.1.0",
+    "@supaknowledge/sdk": "0.1.1",
     "esbuild": "0.28.2",
     "typescript": "7.0.2"
   },
