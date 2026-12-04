@@ -1066,6 +1066,10 @@ h2.pad {
     padding-block: 64px;
   }
 
+  .band .columns {
+    padding-block: 0;
+  }
+
   .columns > div {
     padding: 64px var(--pad);
   }
