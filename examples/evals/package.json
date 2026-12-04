@@ -15,7 +15,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@mastra/core": "1.85.0",
+    "@mastra/core": "1.86.0",
     "@supaknowledge/core": "0.1.0",
     "@supaknowledge/example-revenue-report": "0.1.0",
     "@supaknowledge/mastra": "0.1.1",
