@@ -1,6 +1,6 @@
 ---
 import "@fontsource-variable/inter";
-import "@fontsource-variable/source-code-pro";
+import "@fontsource-variable/jetbrains-mono";
 import "../styles/site.css";
 
 interface Props {
@@ -24,7 +24,7 @@ const og = new URL("/og.jpg", Astro.site);
     <meta name="description" content={description} />
     {noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={canonical} />}
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <meta name="theme-color" content="#0A0A0B" />
+    <meta name="theme-color" content="#08090A" />
     <meta property="og:type" content="website" />
     {!noindex && <meta property="og:url" content={canonical} />}
     <meta property="og:title" content={title} />
