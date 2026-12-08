@@ -46,7 +46,7 @@
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@supabase/supabase-js": "2.119.2",
+    "@supabase/supabase-js": "2.120.0",
     "commander": "15.1.0",
     "diff": "9.0.0",
     "yaml": "2.9.1"

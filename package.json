@@ -43,7 +43,7 @@
     "eval:offline": "npm run offline -w @supaknowledge/example-evals --"
   },
   "devDependencies": {
-    "supabase": "^3.4.0",
+    "supabase": "^3.5.0",
     "typescript": "6.0.3",
     "@types/node": "^24.10.0"
   }
