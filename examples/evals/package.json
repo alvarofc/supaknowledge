@@ -15,12 +15,12 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@mastra/core": "1.86.0",
+    "@mastra/core": "1.87.0",
     "@supaknowledge/core": "0.1.0",
     "@supaknowledge/example-revenue-report": "0.1.0",
     "@supaknowledge/mastra": "0.1.1",
     "@supaknowledge/sdk": "0.1.1",
-    "@supabase/supabase-js": "2.119.2",
+    "@supabase/supabase-js": "2.120.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
